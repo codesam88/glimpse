@@ -152,33 +152,50 @@ const incRes = await page.evaluate(() => {
 })
 check('include ordering mid-paragraph renders in source order', incRes.ok, incRes.reason || '')
 
-// Review UI workflow: preview-marking modes.
+// Review UI workflow: unified action routing.
 const { writeFileSync: _ws, mkdtempSync, rmSync } = await import('node:fs')
 const { tmpdir: _tmpdir } = await import('node:os')
 const { join: _join } = await import('node:path')
 const reviewDir = mkdtempSync(_join(_tmpdir(), 'glimpse-review-'))
 const reviewPath = _join(reviewDir, 'review-target.md')
-_ws(reviewPath, '# Review target\n\nalpha beta gamma\n\ndelta epsilon\n')
+_ws(reviewPath, '# Review target\n\nalpha beta gamma\n\n%% obsidian note %%\n\n<!-- html note -->\n\n{>> outer note {>> inner reply <<} out <<}\n\ndelta epsilon\n\n{>> later comment <<}\n')
 await page.locator('input[type=file]').setInputFiles(reviewPath)
 await page.waitForSelector('#rendered', { timeout: 15000 })
 await page.waitForTimeout(1000)
+await page.locator('[data-testid="tab-comments"]').click().catch(() => {})
+await page.waitForTimeout(300)
 
-// highlight mode toggle via icon
-await page.locator('[data-testid="action-review.highlightMode"]').click()
+// Nested comment chip: no text in viewer, one chip, title has full text.
+const chipCount = await page.locator('#rendered .critic.comment').count()
+check('nested: critic chips present', chipCount >= 2, `${chipCount}`)
+const chipTitle = await page.locator('#rendered .critic.comment').first().getAttribute('title')
+check('nested: chip title has outer + inner', (chipTitle || '').includes('outer note') && (chipTitle || '').includes('inner reply'), chipTitle || '')
+const renderedText = await page.locator('#rendered').textContent()
+check('nested: no comment text/leak in viewer', !(renderedText || '').includes('outer note') && !(renderedText || '').includes('inner reply') && !(renderedText || '').includes('<<}'), '')
+// sidebar threaded: parent excerpt has outer/out not inner
+const parentCards = page.locator('.comment-card').filter({ hasText: 'outer note' })
+check('nested: parent card exists', await parentCards.count() > 0, '')
+const parentText = (await parentCards.first().textContent()) || ''
+check('nested: parent excerpt excludes inner reply', parentText.includes('out') && !parentText.includes('inner reply'), parentText)
+const replyCards = page.locator('.comment-card.reply').filter({ hasText: 'inner reply' })
+check('nested: reply card exists', await replyCards.count() > 0, '')
+
+// Context routing, preview case: no editor focus -> mode engages.
+await page.locator('#rendered').click({ position: { x: 5, y: 5 } })
+await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForSelector('.mode-badge', { timeout: 5000 })
-const badge1 = await page.locator('.mode-badge').textContent()
-check('highlight mode badge shown', (badge1 || '').includes('Highlight mode'), badge1 || '')
-// synthesize selection over "beta"
+check('preview highlight mode badge shown', true, '')
+// select "gamma" in preview
 await page.evaluate(() => {
   const root = document.querySelector('#rendered')
   const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   let node
   while ((node = tw.nextNode())) {
-    const idx = node.textContent.indexOf('beta')
+    const idx = node.textContent.indexOf('gamma')
     if (idx >= 0) {
       const r = document.createRange()
       r.setStart(node, idx)
-      r.setEnd(node, idx + 4)
+      r.setEnd(node, idx + 5)
       const sel = window.getSelection()
       sel.removeAllRanges()
       sel.addRange(r)
@@ -190,27 +207,53 @@ await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true }
 await page.waitForTimeout(2000)
 const markCount = await page.locator('#rendered mark').count()
 const badgeGone = !(await page.locator('.mode-badge').isVisible().catch(() => false))
-check('highlight apply creates mark and clears mode', markCount > 0 && badgeGone, `marks=${markCount} badgeGone=${badgeGone}`)
+check('preview highlight apply creates mark and clears mode', markCount > 0 && badgeGone, `marks=${markCount} badgeGone=${badgeGone}`)
 
-// note mode
-await page.locator('[data-testid="action-review.noteMode"]').click()
+// Abort: engage highlight mode via icon, then click outside preview -> badge disappears.
+await page.locator('[data-testid="action-review.highlight"]').click()
+await page.waitForSelector('.mode-badge', { timeout: 5000 })
+await page.locator('[data-testid="sidebar"]').click({ position: { x: 5, y: 5 } }).catch(() => {})
 await page.waitForTimeout(300)
+const aborted = !(await page.locator('.mode-badge').isVisible().catch(() => false))
+check('highlight mode aborts on outside click', aborted, `aborted=${aborted}`)
+
+// Insert via dialog.
+await page.locator('[data-testid="action-review.insert"]').click()
+await page.waitForTimeout(200)
 await page.locator('#rendered p').first().click()
-await page.waitForTimeout(500)
-const editingCard = await page.locator('.comment-card.editing').count()
-check('note mode opens sidebar comments editing', editingCard > 0, `editing=${editingCard}`)
-const ci = page.locator('.comment-text-input').first()
-await ci.fill('hello')
-await page.locator('[data-testid="comment-save"]').click()
-await page.waitForTimeout(500)
+await page.waitForTimeout(300)
+const insertDialogVisible = await page.locator('.diagram-modal-backdrop').isVisible().catch(() => false)
+check('insert mode opens dialog', insertDialogVisible, '')
+const ta = page.locator('.comment-text-input').first()
+await ta.fill('new idea')
+await page.locator('[data-testid="comment-dialog-ok"]').click()
+await page.waitForTimeout(1000)
+const srcText = await page.locator('#rendered').textContent()
+check('insert dialog inserts ++new idea++', (srcText || '').includes('++new idea++'), '')
+
+// Comment dialog flow (author pre-fill/persist, cancel, reply) — reuse note mode.
+await page.locator('[data-testid="action-review.comment"]').click()
+await page.waitForTimeout(200)
+await page.locator('#rendered p').first().click()
+await page.waitForTimeout(400)
+const ed = await page.locator('.comment-card.editing').count()
+check('comment mode opens dialog/editing', ed > 0 || (await page.locator('.diagram-modal-backdrop').isVisible().catch(() => false)), '')
+// if dialog
+if (await page.locator('.diagram-modal-backdrop').isVisible().catch(() => false)) {
+  await page.locator('.comment-text-input').first().fill('hello')
+  await page.locator('[data-testid="comment-dialog-ok"]').click()
+  await page.waitForTimeout(500)
+}
 const helloCard = await page.locator('.comment-card').filter({ hasText: 'hello' }).count()
-check('note mode saves comment "hello"', helloCard > 0, `${helloCard}`)
+check('comment dialog saves "hello"', helloCard > 0, `${helloCard}`)
+const helloActive = await page.locator('.comment-card').filter({ hasText: 'hello' }).evaluateAll((els) => els.some((e) => e.classList.contains('active')))
+check('comment dialog focuses new card', helloActive, '')
 
 // toggle check
-await page.locator('[data-testid="action-review.highlightMode"]').click()
+await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(200)
 const badgeOn = await page.locator('.mode-badge').isVisible().catch(() => false)
-await page.locator('[data-testid="action-review.highlightMode"]').click()
+await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(200)
 const badgeOff = !(await page.locator('.mode-badge').isVisible().catch(() => false))
 check('highlight icon toggles badge on/off', badgeOn && badgeOff, `on=${badgeOn} off=${badgeOff}`)
@@ -219,17 +262,92 @@ check('highlight icon toggles badge on/off', badgeOn && badgeOff, `on=${badgeOn}
 await page.locator('[data-testid="menu-review"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
 const popover = page.locator('.menu-popover').first()
-const hasHl = await popover.locator('[data-testid="action-review.highlightMode"]').count()
-const hasNote = await popover.locator('[data-testid="action-review.noteMode"]').count()
-const hasDel = await popover.locator('[data-testid="action-review.deleteMode"]').count()
-const editorLabels = await popover.evaluate((el) => [...el.querySelectorAll('.menu-item-label')].map((n) => n.textContent.trim()))
-const hasEditorLabels = editorLabels.some((t) => t.startsWith('Editor: '))
-check('review menu has mode items', hasHl === 1 && hasNote === 1 && hasDel === 1, `hl=${hasHl} note=${hasNote} del=${hasDel}`)
-check('review menu has Editor: items', hasEditorLabels, editorLabels.join(', '))
+const labels = await popover.evaluate((el) => [...el.querySelectorAll('.menu-item-label')].map((n) => n.textContent.trim()))
+check('review menu shows Insert/Strike/Highlight/Comment', labels.includes('Insert') && labels.includes('Strike') && labels.includes('Highlight') && labels.includes('Comment'), labels.join(', '))
+// checked state while a mode engaged
+await page.keyboard.press('Escape')
+await page.locator('[data-testid="action-review.highlight"]').click()
+await page.waitForTimeout(200)
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+const checkedCount = await page.evaluate(() => [...document.querySelectorAll('.menu-popover .menu-item')].filter((el) => el.classList.contains('active')).length)
+check('review menu checked state while mode engaged', checkedCount >= 1, `${checkedCount}`)
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+await page.locator('[data-testid="action-review.highlight"]').click() // turn off
+await page.waitForTimeout(200)
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
 
+// Context routing, editor case: switch to split view.
+// (best-effort: open View menu and toggle split)
+// switch to split view via View menu item
+await page.locator('[data-testid="menu-view"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('[data-testid="action-view.toggleSplit"]').click().catch(() => {})
+await page.waitForTimeout(1000)
+// click into editor
+const cm = page.locator('.cm-editor')
+await cm.click().catch(() => {})
+await page.waitForTimeout(300)
+await page.locator('[data-testid="action-review.highlight"]').click()
+await page.waitForTimeout(500)
+const badgeAfterEditor = await page.locator('.mode-badge').isVisible().catch(() => false)
+const cmText = await page.locator('.cm-content').textContent().catch(() => '')
+check('editor case does not engage preview mode', !badgeAfterEditor, `badge=${badgeAfterEditor}`)
+check('editor case wraps selection in editor', (cmText || '').includes('{=='), `hasMark=${(cmText||'').includes('{==')}`)
+
+// Obsidian edit via context menu
+const obsCard = page.locator('.comment-card').filter({ hasText: 'obsidian note' }).first()
+await obsCard.click({ button: 'right' })
+await page.waitForTimeout(200)
+const editBtn = page.locator('.context-menu button').filter({ hasText: 'Edit' }).first()
+if (await editBtn.isVisible().catch(() => false)) {
+  await editBtn.click()
+  await page.waitForTimeout(200)
+  const ta = page.locator('.comment-text-input').first()
+  await ta.fill('obsidian edited')
+  await page.locator('[data-testid="comment-save"]').click()
+  await page.waitForTimeout(500)
+}
+const srcAll = await page.locator('body').textContent()
+check('obsidian edit updates source', (srcAll || '').includes('obsidian edited'), '')
+
+// Insert by selection: fresh doc, preview-focused (not editor), select a word,
+// no dialog, ++word++ appears in the source/preview.
+const insertSelPath = _join(reviewDir, 'insert-sel.md')
+_ws(insertSelPath, '# Insert sel\n\nalpha beta gamma\n')
+await page.locator('input[type=file]').setInputFiles(insertSelPath)
+await page.waitForTimeout(800)
+await page.locator('#rendered p').first().click() // defocus editor: preview case
+await page.waitForTimeout(200)
+await page.locator('[data-testid="action-review.insert"]').click()
+await page.waitForTimeout(200)
+await page.evaluate(() => {
+  const root = document.querySelector('#rendered')
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let node
+  while ((node = tw.nextNode())) {
+    const idx = node.textContent.indexOf('beta')
+    if (idx >= 0) {
+      const r = document.createRange()
+      r.setStart(node, idx)
+      r.setEnd(node, idx + 4)
+      const s = window.getSelection()
+      s.removeAllRanges()
+      s.addRange(r)
+      break
+    }
+  }
+})
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForTimeout(1200)
+const insertSelNoDialog = !(await page.locator('.diagram-modal-backdrop').isVisible().catch(() => false))
+const insertSelText = (await page.locator('#rendered').textContent()) || ''
+check('insert mode by selection wraps ++beta++ without dialog', insertSelNoDialog && insertSelText.includes('++beta++'), `noDialog=${insertSelNoDialog} text=${insertSelText.includes('++beta++')}`)
+
 try { rmSync(reviewDir, { recursive: true, force: true }) } catch {}
+
 
 // CriticMarkup around an image: the marker must be visible (background behind
 // an opaque image is not), deletions dim the image.

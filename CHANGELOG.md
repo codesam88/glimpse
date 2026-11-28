@@ -7,12 +7,17 @@ All notable changes to Glimpse. Format based on
 
 ### Fixed
 
+- **Comments are sidebar-only** — critic comments (`{>> <<}`) no longer render
+  their text inline; they appear as a marker chip (like HTML comments) and
+  their text lives in the comments sidebar, with nested replies threaded under
+  the parent card. Nested comments no longer mangle the preview. Comment focus
+  after adding now lands on the new comment via a dialog.
 - **Review modes exposed in UI** — highlight/comment/delete modes were
   keyboard-only (Ctrl+H/N/D); the toolbar icons and Review menu ran
   editor-selection wraps instead, so marking text in the preview did nothing
   in preview view. Quickbar icons and the Review menu now enter the
-  preview-marking modes (icons toggle), with editor wraps remaining in the
-  Review menu as "Editor: …" items.
+  preview-marking modes (icons toggle); the editor-selection wrap (incl. Insert)
+  stays available in the quickbar and Review menu as "(editor)" items.
 - **Transclusion ordering** — a `[!file.md]` / `[file.md]` include written
   mid-paragraph, inside a list item or inside a blockquote now renders its
   content as a block **at the anchor position**; previously the placeholder
@@ -33,6 +38,12 @@ All notable changes to Glimpse. Format based on
   View / Review menus form a separate menubar row above a quick-access
   toolbar row, with a header background distinct from the window background
   across all 5 themes.
+
+### Added
+
+- **Comment dialog** — adding a comment or reply now opens a dialog with
+  author (auto-filled and persisted) and text, OK/Cancel; Enter submits,
+  Shift+Enter inserts a newline, Escape/backdrop cancels.
 
 ## [0.1.0] — 2026-11-26
 

@@ -9,7 +9,7 @@
   import { THEMES, DEFAULT_THEME, applyTheme } from './lib/themes.js'
   import { transformCriticMarkup, wrapWithMarkers } from './lib/reviewTransforms.js'
   // transclude runtime uses fillIncludes (no text expansion)
-  import { replaceOuterContent, removeOuter, insertReplyInside } from './lib/comments.js'
+  import { replaceOuterContent, removeOuter, insertReplyInside, parseCommentTree, ownCommentText, findCommentNodeAtOffset, findOuterAt, flattenComments, replaceObsidianAt, removeObsidianAt } from './lib/comments.js'
   import { getDefaults, findAction, mergeBindings } from './lib/keymap.js'
   import Icon from './lib/Icon.svelte'
   import Menu from './lib/Menu.svelte'
@@ -44,9 +44,11 @@
   let bindings = mergeBindings(getDefaults(), {})
   let outlineItems = []
   let commentItems = []
+  let flatCommentItems = []
   let activeHeadingLine = null
   // sidebar comment editing
   let editingCommentId = null
+  let commentDialog = null
   let editingCommentText = ''
   let editingCommentAuthor = ''
   let contextMenu = null
@@ -69,6 +71,7 @@
   let dirty = false
   let loadingFile = true
   let editorView = null
+  let editorFocusSnapshot = false
   let mdLang = null
   let extensions = []
 
@@ -339,26 +342,64 @@
       el: h,
     }))
     let idx = 0
-    const addRendered = (els, kind) => {
-      els.forEach((el) => {
-        const block = el.closest('[data-source-line]')
-        const line = block ? parseInt(block.getAttribute('data-source-line'), 10) : NaN
-        const safeLine = isNaN(line) ? 0 : line
-        const anchor = el.getClientRects && el.getClientRects().length ? el : (block || findAnchorForLine(safeLine))
-        const _parsed = parseCommentAuthor((el.textContent || '').trim())
-        commentItems.push({
-          id: 'c-' + (idx++),
-          kind,
-          text: _parsed.text,
-          author: _parsed.author,
-          line: safeLine,
-          el,
-          anchorEl: anchor,
-        })
+    const topCards = []
+    const criticRoots = parseCommentTree(text)
+    const criticChips = Array.from(root.querySelectorAll('.critic.comment'))
+    let chipIdx = 0
+    const buildCriticFromNode = (node, isTop) => {
+      const stripped = ownCommentText(node)
+      const _parsed = parseCommentAuthor(stripped.trim())
+      const line = (text.slice(0, node.start).match(/\n/g) || []).length
+      let el = null
+      if (isTop) {
+        el = criticChips[chipIdx] || null
+        chipIdx++
+        if (!el) el = null
+      }
+      const anchor = el && el.getClientRects && el.getClientRects().length ? el : findAnchorForLine(line)
+      const card = {
+        id: 'c-' + (idx++),
+        kind: 'critic',
+        text: _parsed.text,
+        author: _parsed.author,
+        line,
+        el,
+        anchorEl: anchor,
+        replies: [],
+      }
+      for (const ch of (node.children || [])) {
+        const replyCard = buildCriticFromNode(ch, false)
+        replyCard.anchorEl = card.el || card.anchorEl
+        replyCard.el = null
+        card.replies.push(replyCard)
+      }
+      return card
+    }
+    for (const node of criticRoots) {
+      topCards.push(buildCriticFromNode(node, true))
+    }
+    const obsidianEls = Array.from(root.querySelectorAll('.obsidian-comment'))
+    let obsidianOccurrence = 0
+    for (const el of obsidianEls) {
+      // skip obsidian comments nested inside a critic comment? keep top-level
+      if (el.closest('.critic.comment')) continue
+      const block = el.closest('[data-source-line]')
+      const line = block ? parseInt(block.getAttribute('data-source-line'), 10) : NaN
+      const safeLine = isNaN(line) ? 0 : line
+      const anchor = el.getClientRects && el.getClientRects().length ? el : (block || findAnchorForLine(safeLine))
+      const _parsed = parseCommentAuthor((el.textContent || '').trim())
+      topCards.push({
+        id: 'c-' + (idx++),
+        kind: 'obsidian',
+        text: _parsed.text,
+        author: _parsed.author,
+        line: safeLine,
+        el,
+        anchorEl: anchor,
+        replies: [],
+        occurrence: obsidianOccurrence++,
       })
     }
-    addRendered(Array.from(root.querySelectorAll('.critic.comment')), 'critic')
-    addRendered(Array.from(root.querySelectorAll('.obsidian-comment')), 'obsidian')
 
     // HTML comments from source (outside fenced code blocks)
     const masked = String(text).replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, (block) => block.replace(/[^\n]/g, ' '))
@@ -369,7 +410,7 @@
       const excerpt = m[1].trim().replace(/\s+/g, ' ')
       const anchor = findAnchorForLine(line)
       const _parsed2 = parseCommentAuthor(excerpt)
-      commentItems.push({
+      topCards.push({
         id: 'c-' + (idx++),
         kind: 'html',
         text: _parsed2.text,
@@ -377,11 +418,23 @@
         line,
         el: null,
         anchorEl: anchor,
+        replies: [],
       })
     }
 
-    commentItems.sort((a, b) => a.line - b.line)
-    commentItems = commentItems.slice()
+    topCards.sort((a, b) => a.line - b.line)
+    commentItems = topCards
+
+    // flattened pre-order array for pair-index math
+    const flatten = (cards) => {
+      const out = []
+      for (const c of cards) {
+        out.push(c)
+        out.push(...flatten(c.replies || []))
+      }
+      return out
+    }
+    flatCommentItems = flatten(commentItems)
     activeHeadingLine = outlineItems.length ? outlineItems[0].line : null
     activeCommentId = commentItems.length ? commentItems[0].id : null
     updateSidebarActive()
@@ -817,36 +870,63 @@
   function closeContextMenu() {
     contextMenu = null
   }
+  function handlePointerDown(e) {
+    const t = e && e.target
+    if (t && typeof t.closest === 'function' && t.closest('.menu-popover')) return
+    editorFocusSnapshot = !!(editorView && editorView.hasFocus)
+  }
   function cancelEditComment() {
     editingCommentId = null
     editingCommentText = ''
     editingCommentAuthor = ''
   }
-  async function focusNewComment(item) {
-    if (!item) {
-      sidebarOpen = true
-      setSidebarTab('comments')
-      persist('sidebarOpen', true)
-      return
+  async function confirmCommentDialog() {
+    if (!commentDialog) return
+    const trimmed = commentDialog.text.trim()
+    if (!trimmed) return
+    const author = commentDialog.author.trim()
+    try { localStorage.setItem('commentAuthor', author) } catch {}
+    const pending = commentDialog.pending
+    const newText = pending.buildText(author, trimmed)
+    const node = findCommentNodeAtOffset(newText, pending.markerOffsetAbs)
+    const flat = flattenComments(parseCommentTree(newText))
+    const nodeIndex = node ? flat.indexOf(node) : -1
+    await applyTransformedText(newText)
+    reviewMode = null
+    if (nodeIndex >= 0) {
+      const criticCards = flatCommentItems.filter((c) => c.kind === 'critic')
+      const target = criticCards[nodeIndex]
+      if (target) {
+        sidebarOpen = true
+        setSidebarTab('comments')
+        persist('sidebarOpen', true)
+        await tick()
+        scrollToComment(target)
+        activeCommentId = target.id
+      }
+    } else if (pending.blockLine != null) {
+      // insert mode has no comment card: scroll the preview to the edited block
+      const anchor = findAnchorForLine(pending.blockLine)
+      if (anchor && previewEl) {
+        const previewRect = previewEl.getBoundingClientRect()
+        const r = anchor.getBoundingClientRect()
+        previewEl.scrollTop += r.top - previewRect.top - 8
+      }
     }
-    sidebarOpen = true
-    setSidebarTab('comments')
-    persist('sidebarOpen', true)
-    await tick()
-    startEditComment(item)
-    await tick()
-    const ta = document.querySelector('.comment-text-input')
-    if (ta) { ta.focus(); try { ta.selectionStart = ta.selectionEnd = ta.value.length } catch {} }
+    commentDialog = null
+  }
+  function cancelCommentDialog() {
+    commentDialog = null
   }
   function isIncludedComment(item) {
     const el = item && (item.el || item.anchorEl)
     return !!(el && typeof el.closest === 'function' && el.closest('.include-root'))
   }
   function criticIndexFor(item) {
-    const idx = commentItems.findIndex((c) => c.id === item.id)
+    const idx = flatCommentItems.findIndex((c) => c.id === item.id)
     let ci = 0
-    for (let i = 0; i <= idx && i < commentItems.length; i++) {
-      if (commentItems[i].kind === 'critic' || commentItems[i].kind === 'obsidian') ci++
+    for (let i = 0; i <= idx && i < flatCommentItems.length; i++) {
+      if (flatCommentItems[i].kind === 'critic') ci++
     }
     return Math.max(0, ci - 1)
   }
@@ -859,10 +939,13 @@
       return
     }
     const newInner = editingCommentAuthor ? ('@' + editingCommentAuthor + ': ' + editingCommentText).trim() : editingCommentText.trim()
-    const ci = criticIndexFor(item)
-    const newText = replaceOuterContent(text, ci, newInner)
-    if (newText !== text) {
-      await applyTransformedText(newText)
+    if (item.kind === 'obsidian') {
+      const newText = replaceObsidianAt(text, item.occurrence ?? 0, newInner)
+      if (newText !== text) await applyTransformedText(newText)
+    } else {
+      const ci = criticIndexFor(item)
+      const newText = replaceOuterContent(text, ci, newInner)
+      if (newText !== text) await applyTransformedText(newText)
     }
     cancelEditComment()
   }
@@ -874,14 +957,23 @@
       showStatus('included from ' + (includeOpenPath || '') + ' — open that file to edit')
       return
     }
-    const ci = criticIndexFor(item)
-    const newText = removeOuter(text, ci)
+    let newText = text
+    if (item.kind === 'obsidian') {
+      newText = removeObsidianAt(text, item.occurrence ?? 0)
+    } else {
+      const ci = criticIndexFor(item)
+      newText = removeOuter(text, ci)
+    }
     if (newText !== text) {
       await applyTransformedText(newText)
       showStatus('comment deleted')
     }
   }
   async function replyComment(item) {
+    if (item.kind === 'obsidian') {
+      showStatus('replies not supported for obsidian comments')
+      return
+    }
     if (isIncludedComment(item)) {
       const el = item.el || item.anchorEl
       const ir = el && typeof el.closest === 'function' ? el.closest('.include-root') : null
@@ -890,14 +982,40 @@
       return
     }
     const ci = criticIndexFor(item)
-    const beforeIds = new Set(commentItems.map((c) => c.id))
-    const newText = insertReplyInside(text, ci, '{>> <<}')
-    if (newText !== text) {
-      await applyTransformedText(newText)
-      await tick()
-      const newItem = commentItems.find((c) => !beforeIds.has(c.id)) ||
-        commentItems.filter((c) => c.line >= item.line).pop()
-      await focusNewComment(newItem)
+    const parentNode = findOuterAt(text, ci)
+    const lastAuthor = (commentItems.flatMap((c) => [c, ...(c.replies || [])]).map((c) => c.author).filter(Boolean).pop()) || localStorage.getItem('commentAuthor') || ''
+    commentDialog = {
+      mode: 'reply',
+      item,
+      pending: {
+        ci,
+        parentNode,
+        text,
+        buildText: (author, commentText) => {
+          const authorPrefix = author ? '@' + author + ': ' : ''
+          return insertReplyInside(text, ci, '{>>' + authorPrefix + commentText + '<<}')
+        },
+        markerOffsetAbs: parentNode ? parentNode.innerEnd + 2 : 0,
+      },
+      author: lastAuthor,
+      text: '',
+    }
+  }
+  function runReviewAction(kind) {
+    const useEditor = viewMode === 'split' && (editorFocusSnapshot || !!(editorView && editorView.hasFocus))
+    if (useEditor) {
+      const wrapKind = kind === 'strike' ? 'deletion' : kind === 'highlight' ? 'highlight' : kind === 'comment' ? 'comment' : 'addition'
+      wrapSelection(wrapKind)
+      return
+    }
+    const modeMap = { highlight: 'highlight', strike: 'delete', comment: 'note', insert: 'insert' }
+    const nextMode = modeMap[kind]
+    if (reviewMode === nextMode) { reviewMode = null; return }
+    reviewMode = nextMode
+    if (kind === 'comment' || kind === 'insert') {
+      sidebarOpen = true
+      setSidebarTab('comments')
+      persist('sidebarOpen', true)
     }
   }
   function cancelReviewMode() {
@@ -1272,7 +1390,6 @@
     }
 
     const selected = sel.toString()
-    const beforeIds = new Set(commentItems.map((c) => c.id))
 
     if (reviewMode === 'highlight') {
       if (!selected.trim()) { sel.removeAllRanges(); return }
@@ -1291,18 +1408,32 @@
       })
       if (res.ok) reviewMode = null
     } else if (reviewMode === 'note') {
-      let res = null
-      let blockLine = null
       if (selected.trim()) {
-        res = await applyBlockEdit(startBlock, (chunk) => {
-          const pos = chunk.indexOf(selected)
-          if (pos === -1) { showStatus('selection not found in source'); return null }
-          const wrapped = '{==' + selected + ' {>> <<}==}'
-          return chunk.slice(0, pos) + wrapped + chunk.slice(pos + selected.length)
-        })
-        blockLine = res.line
+        // find pos within the block chunk
+        const r = blockSourceRange(startBlock)
+        const linesArr = text.split('\n')
+        const startOff = r ? lineOffset(linesArr, r.startLine) : -1
+        const chunk = startOff >= 0 ? text.slice(startOff, (r ? lineOffset(linesArr, r.endLine) : text.length)) : ''
+        const chunkPos = chunk.indexOf(selected)
+        if (chunkPos === -1) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
+        const blockLine = r ? r.startLine : null
+        const lastAuthor = (commentItems.flatMap((c) => [c, ...(c.replies || [])]).map((c) => c.author).filter(Boolean).pop()) || localStorage.getItem('commentAuthor') || ''
+        commentDialog = {
+          mode: 'add',
+          item: null,
+          pending: {
+            blockLine,
+            buildText: (author, commentText) => {
+              const authorPrefix = author ? '@' + author + ': ' : ''
+              const wrapped = '{==' + selected + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}==}'
+              return text.slice(0, startOff) + chunk.slice(0, chunkPos) + wrapped + chunk.slice(chunkPos + selected.length) + text.slice(startOff + chunk.length)
+            },
+            markerOffsetAbs: startOff + chunkPos + 4 + selected.length,
+          },
+          author: lastAuthor,
+          text: '',
+        }
       } else {
-        // instrumentation removed
         const clickNode = range.startContainer.nodeType === 3 ? range.startContainer : range.startContainer.firstChild
         const clickOffset = range.startOffset
         const renderedPrefix = (clickNode && clickNode.textContent) ? clickNode.textContent.slice(0, clickOffset) : ''
@@ -1327,16 +1458,68 @@
           return
         }
         const insertAt = pos === -1 ? chunk.length : pos + renderedPrefix.length
-        res = await applyBlockEdit(startBlock, (c) => {
-          return c.slice(0, insertAt) + ' {>> <<}' + c.slice(insertAt)
-        })
-        blockLine = res.line
+        const blockLine = r ? r.startLine : null
+        const lastAuthor = (commentItems.flatMap((c) => [c, ...(c.replies || [])]).map((c) => c.author).filter(Boolean).pop()) || localStorage.getItem('commentAuthor') || ''
+        commentDialog = {
+          mode: 'add',
+          item: null,
+          pending: {
+            blockLine,
+            buildText: (author, commentText) => {
+              const authorPrefix = author ? '@' + author + ': ' : ''
+              return text.slice(0, startOff) + chunk.slice(0, insertAt) + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}' + chunk.slice(insertAt) + text.slice(endOff)
+            },
+            markerOffsetAbs: startOff + insertAt + 1,
+          },
+          author: lastAuthor,
+          text: '',
+        }
       }
-      if (res.ok) {
+      reviewMode = null
+    } else if (reviewMode === 'insert') {
+      if (selected.trim()) {
+        const r = blockSourceRange(startBlock)
+        const linesArr = text.split('\n')
+        const startOff = r ? lineOffset(linesArr, r.startLine) : -1
+        const chunk = startOff >= 0 ? text.slice(startOff, (r ? lineOffset(linesArr, r.endLine) : text.length)) : ''
+        const chunkPos = chunk.indexOf(selected)
+        if (chunkPos === -1) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
+        const res = await applyBlockEdit(startBlock, (c) => {
+          const p = c.indexOf(selected)
+          if (p === -1) return null
+          return c.slice(0, p) + '++' + selected + '++' + c.slice(p + selected.length)
+        })
+        if (res.ok) reviewMode = null
+      } else {
+        const clickNode = range.startContainer.nodeType === 3 ? range.startContainer : range.startContainer.firstChild
+        const clickOffset = range.startOffset
+        const renderedPrefix = (clickNode && clickNode.textContent) ? clickNode.textContent.slice(0, clickOffset) : ''
+        const r = blockSourceRange(startBlock)
+        const linesArr = text.split('\n')
+        const startOff = r ? lineOffset(linesArr, r.startLine) : -1
+        const endOff = r ? lineOffset(linesArr, r.endLine) : -1
+        if (startOff < 0) { showStatus('cannot place comment here'); sel.removeAllRanges(); return }
+        const chunk = text.slice(startOff, endOff)
+        let pos = -1
+        if (renderedPrefix.trim()) {
+          pos = chunk.indexOf(renderedPrefix)
+          if (pos === -1) pos = chunk.lastIndexOf(renderedPrefix.trim())
+        }
+        if (renderedPrefix.trim() && pos === -1) { showStatus('cannot place comment here'); sel.removeAllRanges(); return }
+        const insertAt = pos === -1 ? chunk.length : pos + renderedPrefix.length
+        const blockLine = r ? r.startLine : null
+        commentDialog = {
+          mode: 'insert',
+          item: null,
+          pending: {
+            blockLine,
+            buildText: (_author, commentText) => text.slice(0, startOff) + chunk.slice(0, insertAt) + '++' + commentText + '++' + chunk.slice(insertAt) + text.slice(endOff),
+            markerOffsetAbs: startOff + insertAt + 1,
+          },
+          author: '',
+          text: '',
+        }
         reviewMode = null
-        const newItem = commentItems.find((c) => !beforeIds.has(c.id)) ||
-          commentItems.filter((c) => blockLine == null || c.line >= blockLine).pop()
-        await focusNewComment(newItem)
       }
     }
     try { sel.removeAllRanges() } catch (e) {}
@@ -1543,6 +1726,7 @@
   }
 
   onMount(async () => {
+    window.addEventListener('pointerdown', handlePointerDown, true)
     md = createMarkdown()
     mdLang = markdown()
     try {
@@ -1614,9 +1798,10 @@
       'sidebar.tabOutline': () => setSidebarTab('outline'),
       'sidebar.tabComments': () => setSidebarTab('comments'),
       'comments.toggleVisibility': toggleComments,
-      'review.highlightMode': () => { reviewMode = reviewMode === 'highlight' ? null : 'highlight' },
-      'review.noteMode': () => { if (reviewMode === 'note') { reviewMode = null } else { reviewMode = 'note'; sidebarOpen = true; setSidebarTab('comments'); persist('sidebarOpen', true) } },
-      'review.deleteMode': () => { reviewMode = reviewMode === 'delete' ? null : 'delete' },
+      'review.highlight': () => runReviewAction('highlight'),
+      'review.strike': () => runReviewAction('strike'),
+      'review.comment': () => runReviewAction('comment'),
+      'review.insert': () => runReviewAction('insert'),
       'debug.toggle': () => { if (debugEnabled) { debugEnabled = !debugEnabled; persist('debug', debugEnabled) } },
       'debug.forceToggle': () => { debugEnabled = true; persist('debug', true); try { localStorage.setItem('debug', 'true') } catch {} },
       'file.save': saveFile,
@@ -1625,10 +1810,7 @@
       'file.settings': () => { settingsOpen = true },
       'file.exit': exitApp,
       'nav.back': navBack,
-      'nav.forward': navForward,      'review.insert': () => wrapSelection('addition'),
-      'review.strike': () => wrapSelection('deletion'),
-      'review.highlight': () => wrapSelection('highlight'),
-      'review.comment': () => wrapSelection('comment'),
+      'nav.forward': navForward,
       'review.acceptAll': acceptAll,
       'review.acceptSel': acceptSelection,
       'review.rejectAll': rejectAll,
@@ -1791,13 +1973,25 @@
     if (e.key === 'Escape' && settingsOpen) {
       settingsOpen = false
     }
+    if (e.key === 'Escape' && commentDialog) {
+      cancelCommentDialog()
+    }
   }
   function onGlobalClick(e) {
-    if (!debugOpen || !debugMenuEl) return
-    if (!debugMenuEl.contains(e.target)) closeDebugMenu()
+    if (debugOpen && debugMenuEl && !debugMenuEl.contains(e.target)) closeDebugMenu()
+    if (reviewMode) {
+      const t = e.target
+      const inPreview = !!(t && typeof t.closest === 'function' && t.closest('.preview-scroll'))
+      const onMarkupBtn = !!(t && typeof t.closest === 'function' && t.closest('[data-testid^="action-review."]'))
+      const onMenuTrigger = !!(t && typeof t.closest === 'function' && t.closest('[data-testid^="menu-"]'))
+      const onBadge = !!(t && typeof t.closest === 'function' && t.closest('.mode-badge'))
+      const inDialog = !!(t && typeof t.closest === 'function' && t.closest('.diagram-modal-backdrop'))
+      if (!inPreview && !onMarkupBtn && !onMenuTrigger && !onBadge && !inDialog) cancelReviewMode()
+    }
   }
 
   onDestroy(() => {
+    window.removeEventListener('pointerdown', handlePointerDown, true)
     if (resizeObserver) { try { resizeObserver.disconnect() } catch {} }
     clearTimeout(restAnchorTimer)
     if (window.__mdv_cleanup_keybindings) { try { window.__mdv_cleanup_keybindings() } catch {} }
@@ -1875,14 +2069,10 @@
       { id: 'review.undo', label: 'Undo', icon: 'undo', shortcut: getAction('review.undo').shortcut, run: () => registryRunAction('review.undo') },
       { id: 'review.redo', label: 'Redo', icon: 'redo', shortcut: getAction('review.redo').shortcut, run: () => registryRunAction('review.redo') },
       { separator: true },
-      { id: 'review.highlightMode', label: 'Highlight mode', icon: 'format-highlight', shortcut: getAction('review.highlightMode').shortcut, checked: reviewMode === 'highlight', run: () => registryRunAction('review.highlightMode') },
-      { id: 'review.noteMode', label: 'Comment mode', icon: 'comment', shortcut: getAction('review.noteMode').shortcut, checked: reviewMode === 'note', run: () => registryRunAction('review.noteMode') },
-      { id: 'review.deleteMode', label: 'Delete mode', icon: 'format-strike', shortcut: getAction('review.deleteMode').shortcut, checked: reviewMode === 'delete', run: () => registryRunAction('review.deleteMode') },
-      { separator: true },
-      { id: 'review.insert', label: 'Editor: Insert', icon: 'plus', shortcut: getAction('review.insert').shortcut, run: () => registryRunAction('review.insert') },
-      { id: 'review.strike', label: 'Editor: Strike', icon: 'format-strike', shortcut: getAction('review.strike').shortcut, run: () => registryRunAction('review.strike') },
-      { id: 'review.highlight', label: 'Editor: Highlight', icon: 'format-highlight', shortcut: getAction('review.highlight').shortcut, run: () => registryRunAction('review.highlight') },
-      { id: 'review.comment', label: 'Editor: Comment', icon: 'comment', shortcut: getAction('review.comment').shortcut, run: () => registryRunAction('review.comment') },
+      { id: 'review.insert', label: 'Insert', icon: 'plus', shortcut: getAction('review.insert').shortcut, checked: reviewMode === 'insert', run: () => registryRunAction('review.insert') },
+      { id: 'review.strike', label: 'Strike', icon: 'format-strike', shortcut: getAction('review.strike').shortcut, checked: reviewMode === 'delete', run: () => registryRunAction('review.strike') },
+      { id: 'review.highlight', label: 'Highlight', icon: 'format-highlight', shortcut: getAction('review.highlight').shortcut, checked: reviewMode === 'highlight', run: () => registryRunAction('review.highlight') },
+      { id: 'review.comment', label: 'Comment', icon: 'comment', shortcut: getAction('review.comment').shortcut, checked: reviewMode === 'note', run: () => registryRunAction('review.comment') },
       { separator: true },
       { id: 'review.acceptSel', label: 'Accept sel', icon: 'plus', shortcut: getAction('review.acceptSel').shortcut, run: () => registryRunAction('review.acceptSel') },
       { id: 'review.rejectSel', label: 'Reject sel', icon: 'format-strike', shortcut: getAction('review.rejectSel').shortcut, run: () => registryRunAction('review.rejectSel') },
@@ -1913,26 +2103,37 @@
 
   <button
     class="icon-btn"
-    data-testid="action-review.highlightMode"
+    class:active={reviewMode === 'highlight'}
+    data-testid="action-review.highlight"
     title="Highlight mode (Ctrl+H)"
     aria-label="Highlight mode (Ctrl+H)"
-    on:click={() => registryRunAction('review.highlightMode')}
+    on:click={() => registryRunAction('review.highlight')}
   ><Icon name="format-highlight" size={16} /></button>
 
   <button
     class="icon-btn"
-    data-testid="action-review.deleteMode"
+    class:active={reviewMode === 'delete'}
+    data-testid="action-review.strike"
     title="Delete mode (Ctrl+D)"
     aria-label="Delete mode (Ctrl+D)"
-    on:click={() => registryRunAction('review.deleteMode')}
+    on:click={() => registryRunAction('review.strike')}
   ><Icon name="format-strike" size={16} /></button>
 
   <button
     class="icon-btn"
-    data-testid="action-review.noteMode"
+    data-testid="action-review.insert"
+    title="Insert markup (editor selection)"
+    aria-label="Insert markup (editor selection)"
+    on:click={() => registryRunAction('review.insert')}
+  ><Icon name="plus" size={16} /></button>
+
+  <button
+    class="icon-btn"
+    class:active={reviewMode === 'note'}
+    data-testid="action-review.comment"
     title="Comment mode (Ctrl+N)"
     aria-label="Comment mode (Ctrl+N)"
-    on:click={() => registryRunAction('review.noteMode')}
+    on:click={() => registryRunAction('review.comment')}
   ><Icon name="comment" size={16} /></button>
 
   <div class="toolbar-spacer"></div>
@@ -2109,6 +2310,44 @@
                     {/if}
                   </div>
                 {/if}
+              {#if c.replies && c.replies.length}
+                <div class="comment-replies">
+                  {#each c.replies as r (r.id)}
+                    {#if editingCommentId === r.id}
+                      <div class="comment-card editing reply" data-testid="comment-card" data-kind={r.kind} data-line={r.line}>
+                        <input class="comment-author-input" placeholder="author" bind:value={editingCommentAuthor} />
+                        <textarea class="comment-text-input" bind:value={editingCommentText}></textarea>
+                        <div class="comment-edit-actions">
+                          <button on:click={() => saveEditComment(r)} data-testid="comment-save">Save</button>
+                          <button on:click={cancelEditComment}>Cancel</button>
+                        </div>
+                      </div>
+                    {:else}
+                      <div
+                        class="comment-card reply"
+                        class:active={r.id === activeCommentId}
+                        data-testid="comment-card"
+                        data-kind={r.kind}
+                        data-line={r.line}
+                        role="button"
+                        tabindex="0"
+                        on:click={() => scrollToComment(r)}
+                        on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') scrollToComment(r) }}
+                        on:contextmenu|preventDefault={(e) => openContextMenu(e, r)}
+                      >
+                        {#if r.author}<div class="comment-author">@{r.author}</div>{/if}
+                        <div class="comment-excerpt">{r.text || '(empty)'}</div>
+                        <div class="comment-meta">Line {r.line + 1} · {r.kind}</div>
+                        {#if r.kind === 'critic'}
+                          <button class="comment-edit-btn" data-testid="comment-edit" on:click|stopPropagation={() => startEditComment(r)}>Edit</button>
+                          <button class="comment-edit-btn" data-testid="comment-reply" on:click|stopPropagation={() => replyComment(r)}>↩</button>
+                          <button class="comment-edit-btn" data-testid="comment-delete" on:click|stopPropagation={() => deleteComment(r)}>🗑</button>
+                        {/if}
+                      </div>
+                    {/if}
+                  {/each}
+                </div>
+              {/if}
               {/each}
             </div>
           {/if}
@@ -2118,6 +2357,22 @@
   </div>
 </div>
 </div>
+
+{#if commentDialog}
+  <div class="diagram-modal-backdrop" on:click={cancelCommentDialog}>
+    <div class="diagram-modal" style="max-width:26rem" on:click|stopPropagation>
+      <h3>{commentDialog.mode === 'add' ? 'Add comment' : commentDialog.mode === 'insert' ? 'Insert text' : 'Reply to comment'}</h3>
+      {#if commentDialog.mode !== 'insert'}
+        <input class="comment-author-input" placeholder="author" bind:value={commentDialog.author} />
+      {/if}
+      <textarea class="comment-text-input" style="min-height:4.5rem" bind:value={commentDialog.text} autofocus on:keydown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); confirmCommentDialog() } }}></textarea>
+      <div class="comment-edit-actions">
+        <button on:click={cancelCommentDialog}>Cancel</button>
+        <button data-testid="comment-dialog-ok" disabled={!commentDialog.text.trim()} on:click={confirmCommentDialog}>OK</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if settingsOpen}
   <div class="diagram-modal-backdrop" on:click={() => (settingsOpen = false)}>
@@ -2164,6 +2419,7 @@
   .app-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 1rem 1rem; overflow: auto; }
   .toolbar button, .toolbar .file-label, .toolbar .theme-picker { height: 32px; padding: 0 0.5rem; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-bg); color: var(--app-fg); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 0.85rem; line-height: 1; box-sizing: border-box; }
   .toolbar button:hover { filter: brightness(0.97); }
+  .toolbar button.active { outline: 2px solid var(--app-accent); }
   .toolbar button :global(svg) { display: block; }
   .toolbar button:disabled { opacity: 0.45; cursor: not-allowed; }
   .toolbar select option { background: var(--app-toolbar-bg); color: var(--app-fg); }
@@ -2228,6 +2484,7 @@
   .comment-cards { display: flex; flex-direction: column; gap: 0.5rem; }
   .comment-card { text-align: left; width: 100%; padding: 0.5rem; border: 1px solid var(--app-border); border-radius: 6px; background: var(--md-bg); color: var(--md-fg); cursor: pointer; }
   .comment-card.active { border-color: var(--app-accent); box-shadow: 0 0 0 1px var(--app-accent); }
+  .comment-card.reply { margin-left: 1rem; }
   .comment-excerpt { font-size: 0.85rem; margin-bottom: 0.25rem; word-break: break-word; }
   .comment-author { font-size: 0.75rem; font-weight: 700; color: var(--app-accent); margin-bottom: 0.15rem; }
   .comment-edit-btn { margin-top: 0.25rem; padding: 0.15rem 0.4rem; font-size: 0.7rem; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-bg); color: var(--app-fg); cursor: pointer; }
@@ -2264,7 +2521,8 @@
   .editor-pane :global(.cm-editor) { height: 100%; min-height: 0; flex: 1 1 auto; }
   .editor-pane :global(.cm-scroller) { overflow: auto; height: 100%; min-height: 0; flex: 1 1 auto; }
   .toolbar .group { display: inline-flex; gap: 0.25rem; }
-  .preview-scroll.hide-comments .rendered :global(.obsidian-comment) { display: none; }
+  .preview-scroll.hide-comments .rendered :global(.obsidian-comment),
+  .preview-scroll.hide-comments .rendered :global(.critic.comment) { display: none; }
   .rendered :global(.obsidian-comment) { color: #6b6b6b; font-style: italic; background: rgba(128,128,128,0.15); border-radius: 3px; padding: 0 0.2em; }
   .rendered :global(.obsidian-comment-block) { display: block; margin: 0.5em 0; padding: 0.5em; border-left: 3px solid #999; background: rgba(128,128,128,0.1); }
 </style>

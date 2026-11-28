@@ -142,6 +142,7 @@
           <button
             class="menu-item"
             class:active={item.checked}
+            data-checked={item.checked}
             type="button"
             role="menuitem"
             data-testid={item.testId || (item.id ? 'action-' + item.id : undefined)}

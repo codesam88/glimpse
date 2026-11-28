@@ -23,9 +23,6 @@ const META = {
   'sidebar.tabComments': { label: 'Comments tab', icon: 'comment' },
   'comments.toggleVisibility': { label: 'Toggle comments', icon: 'comment' },
 
-  'review.highlightMode': { label: 'Highlight mode', icon: 'format-highlight' },
-  'review.noteMode': { label: 'Note mode', icon: 'comment' },
-  'review.deleteMode': { label: 'Delete mode', icon: 'format-strike' },
   'review.insert': { label: 'Insert', icon: 'plus' },
   'review.strike': { label: 'Strike', icon: 'format-strike' },
   'review.highlight': { label: 'Highlight', icon: 'format-highlight' },

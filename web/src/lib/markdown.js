@@ -7,6 +7,7 @@ import markdownItCritic from 'markdown-it-critic'
 import katex from 'katex'
 import hljs from 'highlight.js'
 import { slugify, Slugger } from './slug.js'
+import { stripNestedComments } from './comments.js'
 
 import 'katex/dist/katex.min.css'
 
@@ -315,6 +316,46 @@ export function createMarkdown() {
     return _origValidate(url)
   }
   md.use(markdownItCritic)
+  // Nesting-aware critic comment rule: runs before markdown-it-critic's
+  // 'critic_comment' rule and wins the {>> position.
+  md.inline.ruler.before('critic_comment', 'critic_comment_nested', (state, silent) => {
+    const start = state.pos
+    if (!state.src.startsWith('{>>', start)) return false
+    let depth = 0
+    let closeIndex = -1
+    let i = start
+    while (i < state.src.length) {
+      if (state.src.startsWith('{>>', i)) { depth++; i += 3; continue }
+      if (state.src.startsWith('<<}', i)) {
+        depth--
+        if (depth === 0) { closeIndex = i; break }
+        i += 3
+        continue
+      }
+      i++
+    }
+    if (closeIndex === -1) return false
+    if (silent) return true
+    const rawInner = state.src.slice(start + 3, closeIndex)
+    const nestedCount = (rawInner.match(/\{>>/g) || []).length
+    const threadCount = nestedCount + 1
+    const fullText = stripNestedComments(rawInner).trim()
+    const maxPos = state.posMax
+    const openToken = state.push('critic_comment_open', 'span', 1)
+    openToken.meta = { threadCount, fullText }
+    // do not tokenize inner content: comments are sidebar-only (chip only)
+    state.pos = closeIndex + 3
+    state.posMax = maxPos
+
+    return true
+  })
+  md.renderer.rules.critic_comment_open = (tokens, idx) => {
+    const t = tokens[idx]
+    const rc = (t.meta && t.meta.threadCount) ? t.meta.threadCount : 1
+    const title = md.utils.escapeHtml((t.meta && t.meta.fullText) || '')
+    const chip = rc > 1 ? '💬' + rc : '💬'
+    return '<span class="critic comment comment-marker" title="' + title + '">' + chip + '</span>'
+  }
   // markdown-it-critic's inline rules return true in `silent` mode without
   // advancing state.pos, which crashes markdown-it when validating inside
   // link labels/emphasis. Wrap the registered critic rules so silent mode
