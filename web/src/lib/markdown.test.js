@@ -281,6 +281,35 @@ describe('markdown rendering laws', () => {
     ), { numRuns: 300 })
   })
 
+  it('nested critic comment renders as a single chip', () => {
+    const out = md.render('{>>outer {>>inner<<} out<<}')
+    expect(out).toContain('critic comment')
+    expect(out).not.toContain('&lt;&lt;}') 
+    expect(out).not.toContain('<<}')
+    const el = parse(out)
+    const chips = [...el.querySelectorAll('.critic.comment')]
+    expect(chips.length).toBe(1)
+    expect(chips[0].getAttribute('title')).toContain('outer')
+    expect(chips[0].getAttribute('title')).toContain('inner')
+    expect(chips[0].textContent).not.toContain('outer')
+    // chip text should not contain comment words
+    expect(out).not.toContain('outer note')
+  })
+
+  it('nested critic comment property: chip only, no leak', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 3 }), fc.stringMatching(/^[a-z]{1,6}$/), (depth, word) => {
+      let nested = 'INNER'
+      for (let i = 0; i < depth; i++) nested = '{>>' + word + ' ' + nested + ' tail' + i + '<<}'
+      const out = md.render(nested)
+      if (out.includes('&lt;&lt;}') || out.includes('<<}')) return false
+      // no comment words outside title: check 'INNER' not in text content outside title
+      const noTitleText = out.replace(/title="[^"]*"/g, '')
+      if (noTitleText.includes('INNER')) return false
+      const chips = (noTitleText.match(/comment-marker/g) || []).length
+      return chips === 1
+    }), { numRuns: 100 })
+  })
+
   it('determinism: same input byte-identical output', () => {
     fc.assert(fc.property(fc.string({ maxLength: 60 }), (s) => {
       return md.render(s) === md.render(s)
