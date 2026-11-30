@@ -74,6 +74,37 @@ if (allTrigs.length >= 2) {
   await page.waitForTimeout(100)
 }
 
+// View menu composition + ordering.
+await page.locator('[data-testid="menu-view"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+const viewPop = page.locator('.menu-popover').first()
+const viewLabels = await viewPop.evaluate((el) => [...el.querySelectorAll('.menu-item-label')].map((n) => n.textContent.trim()))
+const iSplit = viewLabels.findIndex((l) => l.startsWith('Split view'))
+const iEmbed = viewLabels.findIndex((l) => l.startsWith('Embed linked markdown'))
+const iMermaid = viewLabels.findIndex((l) => l === 'Mermaid')
+check('View menu order: Split view < Embed linked markdown < Mermaid', iSplit >= 0 && iEmbed >= 0 && iMermaid >= 0 && iSplit < iEmbed && iEmbed < iMermaid, viewLabels.join(', '))
+check('View menu has no global "Diagrams: on/off" item', !viewLabels.some((l) => /^Diagrams: (on|off)$/.test(l)), viewLabels.join(', '))
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+
+// Settings dialog.
+await page.locator('[data-testid="menu-file"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('[data-testid="action-file.settings"]').click()
+await page.waitForSelector('.settings-modal', { state: 'visible', timeout: 5000 })
+const settingsModal = page.locator('.settings-modal')
+const sBox = await settingsModal.boundingBox()
+check('settings modal visible', await settingsModal.isVisible().catch(() => false), '')
+check('settings modal bounding box non-zero', !!sBox && sBox.width > 0 && sBox.height > 0, JSON.stringify(sBox))
+const sBg = await settingsModal.evaluate((el) => getComputedStyle(el).backgroundColor)
+check('settings modal background not transparent', sBg !== 'rgba(0, 0, 0, 0)' && sBg !== 'transparent', sBg)
+const settingsCheckbox = settingsModal.locator('input[type="checkbox"]').first()
+check('settings modal checkbox present', await settingsCheckbox.isVisible().catch(() => false), '')
+await settingsCheckbox.click()
+check('settings modal checkbox clickable', true, '')
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+
 // Header geometry: full-bleed, top of window, distinct background.
 const headerBox = await page.locator('[data-testid="app-header"]').boundingBox()
 const vp = page.viewportSize()

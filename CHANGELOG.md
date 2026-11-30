@@ -30,9 +30,17 @@ All notable changes to Glimpse. Format based on
   toolbar (`overflow: hidden`) and painted under the preview. Popovers now
   use fixed positioning from the trigger rect, clamp/flip within the
   viewport, scroll internally when too tall, and close on scroll/resize.
+- **Settings dialog invisible** — the settings dialog reused `.diagram-modal`
+  which had no surface styling, so it was transparent. `.diagram-modal` now
+  has a real dialog surface (background, border, padding, shadow).
 
 ### Changed
 
+- **Removed global diagrams toggle** — the View-menu "Diagrams: on/off" master
+  switch is gone; per-type toggles (Mermaid, PlantUML, Graphviz/DOT,
+  WaveDrom, Nomnoml) remain and always render when enabled. View menu items
+  reordered: Back, Forward, Split view, Embed linked markdown, then the
+  per-type diagram toggles and themes.
 - **Two-row full-bleed header** — the app header now spans the full window
   width and reaches the top edge (no body padding, no border radius). File /
   View / Review menus form a separate menubar row above a quick-access
