@@ -50,7 +50,7 @@ jobs:
   trixie-deb:
     name: Trixie deb
     needs: setup
-    uses: ./.github/workflows/build-deb.yml  # zizmor: ignore[self-repository]
+    uses: ./.github/workflows/build-deb.yml  # zizmor: ignore[self-repository] — actionlint (blocking gate, even v1.7.12) rejects the new "$" syntax; revisit when it accepts it
     with:
       bundle: deb
       image: debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
@@ -62,7 +62,7 @@ jobs:
   ubuntu24-deb:
     name: Ubuntu 24.04 deb
     needs: setup
-    uses: ./.github/workflows/build-deb.yml  # zizmor: ignore[self-repository]
+    uses: ./.github/workflows/build-deb.yml  # zizmor: ignore[self-repository] — actionlint (blocking gate, even v1.7.12) rejects the new "$" syntax; revisit when it accepts it
     with:
       bundle: deb
       image: ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a
@@ -75,7 +75,7 @@ jobs:
     name: Trixie appimage
     needs: setup
     if: needs.setup.outputs.is_tag == 'true' || github.event_name == 'workflow_dispatch'
-    uses: ./.github/workflows/build-deb.yml  # zizmor: ignore[self-repository]
+    uses: ./.github/workflows/build-deb.yml  # zizmor: ignore[self-repository] — actionlint (blocking gate, even v1.7.12) rejects the new "$" syntax; revisit when it accepts it
     with:
       bundle: appimage
       image: debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
