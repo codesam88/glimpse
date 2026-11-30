@@ -59,6 +59,7 @@ preview server on `127.0.0.1:4173`.
 
 ## Quality gates (all blocking in CI)
 
+Dependency pinning policy: `docs/dependency-pinning.md` (all release inputs pinned; exceptions documented).
 `npm test` (unit + property) · `npm run lint` (eslint) · `npm run check`
 (svelte-check: 0 errors) · `npm run types` (tsc on pure modules) ·
 `cargo fmt --check` + `cargo clippy -D warnings` · actionlint + shellcheck ·
