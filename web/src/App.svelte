@@ -5,7 +5,7 @@
   import { createMarkdown } from './lib/markdown.js'
   import { EditorView } from '@codemirror/view'
   import { sanitizeHtml, renderDiagrams, setDiagramTypeEnabled } from './lib/diagrams.js'
-  import { setIncludeEmbedMode } from './lib/markdown.js'
+  import { setIncludeEmbedMode, setShowCriticComments, setShowObsidianComments, setShowHtmlComments } from './lib/markdown.js'
   import { THEMES, DEFAULT_THEME, applyTheme } from './lib/themes.js'
   import { transformCriticMarkup, wrapWithMarkers } from './lib/reviewTransforms.js'
   // transclude runtime uses fillIncludes (no text expansion)
@@ -21,7 +21,6 @@
   let error = ''
   let md
   let zoom = 1
-  let hideComments = false
   // review modes
   let reviewMode = null // null | 'highlight' | 'note'
   let statusMessage = ''
@@ -31,7 +30,7 @@
   let currentIncludedPaths = []
   let includedUnwatch = []
   let settingsOpen = false
-  let settings = { autosave: true, autoReload: true, autosaveInterval: 2000, diagramTypes: { mermaid: true, plantuml: true, dot: true, wavedrom: true, nomnoml: true }, embedLinkedMarkdown: true }  // sidebar
+  let settings = { autosave: true, autoReload: true, autosaveInterval: 2000, diagramTypes: { mermaid: true, plantuml: true, dot: true, wavedrom: true, nomnoml: true }, embedLinkedMarkdown: true, showHtmlComments: false, showObsidianComments: true, showCriticComments: true }  // sidebar
   let sidebarOpen = true
   let sidebarTab = 'outline'
   // Debug-only toolbar controls. Enable by visiting any URL with ?debug=1
@@ -374,11 +373,14 @@
       }
       return card
     }
-    for (const node of criticRoots) {
-      topCards.push(buildCriticFromNode(node, true))
+    if (settings.showCriticComments !== false) {
+      for (const node of criticRoots) {
+        topCards.push(buildCriticFromNode(node, true))
+      }
     }
     const obsidianEls = Array.from(root.querySelectorAll('.obsidian-comment'))
     let obsidianOccurrence = 0
+    if (settings.showObsidianComments !== false) {
     for (const el of obsidianEls) {
       // skip obsidian comments nested inside a critic comment? keep top-level
       if (el.closest('.critic.comment')) continue
@@ -399,12 +401,13 @@
         occurrence: obsidianOccurrence++,
       })
     }
+    }
 
     // HTML comments from source (outside fenced code blocks)
     const masked = String(text).replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, (block) => block.replace(/[^\n]/g, ' '))
     const htmlRegex = /<!--([\s\S]*?)-->/g
     let m
-    while ((m = htmlRegex.exec(masked)) !== null) {
+    while (settings.showHtmlComments === true && (m = htmlRegex.exec(masked)) !== null) {
       const line = masked.slice(0, m.index).split('\n').length - 1
       const excerpt = m[1].trim().replace(/\s+/g, ' ')
       const anchor = findAnchorForLine(line)
@@ -848,10 +851,6 @@
     editorView.dispatch({ changes: { from: sel.from, to: sel.to, insert: transformed } })
   }
 
-  function toggleComments() {
-    hideComments = !hideComments
-    persist('hideComments', hideComments)
-  }
   function parseCommentAuthor(raw) {
     const m = String(raw || '').trim().match(/^@([A-Za-z0-9_-]+)[:\s]\s*([\s\S]*)$/)
     if (m) return { author: m[1], text: m[2].trim() }
@@ -930,6 +929,7 @@
     return Math.max(0, ci - 1)
   }
   async function saveEditComment(item) {
+    if (item && item.kind === 'html') { showStatus('HTML comments are read-only'); return }
     if (isIncludedComment(item)) {
       const el = item.el || item.anchorEl
       const ir = el && typeof el.closest === 'function' ? el.closest('.include-root') : null
@@ -949,6 +949,7 @@
     cancelEditComment()
   }
   async function deleteComment(item) {
+    if (item && item.kind === 'html') { showStatus('HTML comments are read-only'); return }
     if (isIncludedComment(item)) {
       const el = item.el || item.anchorEl
       const ir = el && typeof el.closest === 'function' ? el.closest('.include-root') : null
@@ -969,6 +970,7 @@
     }
   }
   async function replyComment(item) {
+    if (item && item.kind === 'html') { showStatus('HTML comments are read-only'); return }
     if (item.kind === 'obsidian') {
       showStatus('replies not supported for obsidian comments')
       return
@@ -1559,6 +1561,9 @@
     for (const k of ['mermaid','plantuml','dot','wavedrom','nomnoml']) {
       setDiagramTypeEnabled(k, dt[k] !== false)
     }
+    try { setShowCriticComments(settings.showCriticComments !== false) } catch (e) {}
+    try { setShowObsidianComments(settings.showObsidianComments !== false) } catch (e) {}
+    try { setShowHtmlComments(settings.showHtmlComments === true) } catch (e) {}
   }
   function setSidebarTab(tab) {
     sidebarTab = tab
@@ -1740,6 +1745,9 @@
             autosaveInterval: Number(p.autosaveInterval) || 2000,
             diagramTypes: { mermaid: true, plantuml: true, dot: true, wavedrom: true, nomnoml: true, ...(p.diagramTypes || {}) },
             embedLinkedMarkdown: p.embedLinkedMarkdown !== false,
+            showHtmlComments: p.showHtmlComments === true,
+            showObsidianComments: p.showObsidianComments !== false,
+            showCriticComments: p.showCriticComments !== false,
           }
           applySettingsSideEffects()        }
       } catch (e) {}
@@ -1780,7 +1788,6 @@
       'sidebar.toggle': toggleSidebar,
       'sidebar.tabOutline': () => setSidebarTab('outline'),
       'sidebar.tabComments': () => setSidebarTab('comments'),
-      'comments.toggleVisibility': toggleComments,
       'review.highlight': () => runReviewAction('highlight'),
       'review.strike': () => runReviewAction('strike'),
       'review.comment': () => runReviewAction('comment'),
@@ -1845,8 +1852,6 @@
         const z = await store.get('zoom')
         if (z !== null && z !== undefined) zoom = Number(z) || 1
         applyTheme(theme)
-        const hc = await store.get('hideComments')
-        if (hc !== null && hc !== undefined) hideComments = !!hc
         const st = await store.get('sidebarTab')
         if (st === 'outline' || st === 'comments') sidebarTab = st
         const so = await store.get('sidebarOpen')
@@ -2007,7 +2012,7 @@
         { separator: true },
         { label: 'Load fixture', icon: 'refresh', run: () => { loadFixture() } },
         { label: 'Load review fixture', icon: 'refresh', run: () => { loadReviewFixture() } },
-        { label: `Comments: ${hideComments ? 'hidden' : 'muted'}`, icon: 'comment', run: () => { toggleComments() } },
+
       ] : []),
     ]}
   />
@@ -2054,6 +2059,10 @@
       { id: 'review.rejectSel', label: 'Reject sel', icon: 'format-strike', shortcut: getAction('review.rejectSel').shortcut, run: () => registryRunAction('review.rejectSel') },
       { id: 'review.acceptAll', label: 'Accept all', icon: 'plus', shortcut: getAction('review.acceptAll').shortcut, run: () => registryRunAction('review.acceptAll') },
       { id: 'review.rejectAll', label: 'Reject all', icon: 'format-strike', shortcut: getAction('review.rejectAll').shortcut, run: () => registryRunAction('review.rejectAll') },
+      { separator: true },
+      { label: `Show CriticMarkup comments`, icon: 'comment', checked: settings.showCriticComments !== false, run: () => { settings.showCriticComments = !(settings.showCriticComments !== false); persistSettings(); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
+      { label: `Show Obsidian %% comments`, icon: 'comment', checked: settings.showObsidianComments !== false, run: () => { settings.showObsidianComments = !(settings.showObsidianComments !== false); persistSettings(); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
+      { label: `Show HTML comments`, icon: 'comment', checked: settings.showHtmlComments === true, run: () => { settings.showHtmlComments = !(settings.showHtmlComments === true); persistSettings(); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
     ]}
   />
 
@@ -2210,7 +2219,7 @@
   </div>
   <div class="divider" on:mousedown={startResize}></div>
   <div class="pane preview-pane" bind:this={previewPaneEl}>
-    <div class="preview-scroll" class:hide-comments={hideComments} bind:this={previewEl} on:scroll={handlePreviewScroll} on:mouseup={onPreviewMouseUp} on:click={handlePreviewClick} class:review-mode={!!reviewMode}>
+    <div class="preview-scroll" bind:this={previewEl} on:scroll={handlePreviewScroll} on:mouseup={onPreviewMouseUp} on:click={handlePreviewClick} class:review-mode={!!reviewMode}>
       <article id="rendered" class="rendered">
         {@html html}
       </article>
@@ -2371,9 +2380,13 @@
 {#if contextMenu}
   <div class="context-menu-backdrop" on:click={closeContextMenu}></div>
   <div class="context-menu" style="left:{contextMenu.x}px; top:{contextMenu.y}px;">
-    <button on:click={() => { startEditComment(contextMenu.item); closeContextMenu() }}>Edit</button>
-    <button on:click={() => { replyComment(contextMenu.item); closeContextMenu() }}>↩ Reply</button>
-    <button on:click={() => { deleteComment(contextMenu.item); closeContextMenu() }}>🗑 Delete</button>
+    {#if contextMenu.item && contextMenu.item.kind !== 'html'}
+      <button on:click={() => { startEditComment(contextMenu.item); closeContextMenu() }}>Edit</button>
+      <button on:click={() => { replyComment(contextMenu.item); closeContextMenu() }}>↩ Reply</button>
+      <button on:click={() => { deleteComment(contextMenu.item); closeContextMenu() }}>🗑 Delete</button>
+    {:else}
+      <span class="comment-meta">HTML comments are read-only</span>
+    {/if}
   </div>
 {/if}
 
@@ -2500,8 +2513,6 @@
   .editor-pane :global(.cm-editor) { height: 100%; min-height: 0; flex: 1 1 auto; }
   .editor-pane :global(.cm-scroller) { overflow: auto; height: 100%; min-height: 0; flex: 1 1 auto; }
   .toolbar .group { display: inline-flex; gap: 0.25rem; }
-  .preview-scroll.hide-comments .rendered :global(.obsidian-comment),
-  .preview-scroll.hide-comments .rendered :global(.critic.comment) { display: none; }
   .rendered :global(.obsidian-comment) { color: #6b6b6b; font-style: italic; background: rgba(128,128,128,0.15); border-radius: 3px; padding: 0 0.2em; }
   .rendered :global(.obsidian-comment-block) { display: block; margin: 0.5em 0; padding: 0.5em; border-left: 3px solid #999; background: rgba(128,128,128,0.1); }
 </style>

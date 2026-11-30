@@ -19,8 +19,6 @@ const META = {
   'sidebar.toggle': { label: 'Toggle sidebar', icon: 'chevron-right' },
   'sidebar.tabOutline': { label: 'Outline tab', icon: 'chevron-right' },
   'sidebar.tabComments': { label: 'Comments tab', icon: 'comment' },
-  'comments.toggleVisibility': { label: 'Toggle comments', icon: 'comment' },
-
   'review.insert': { label: 'Insert', icon: 'plus' },
   'review.strike': { label: 'Strike', icon: 'format-strike' },
   'review.highlight': { label: 'Highlight', icon: 'format-highlight' },

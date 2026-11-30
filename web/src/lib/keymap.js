@@ -24,7 +24,6 @@ export const DEFAULT_BINDINGS = {
   'sidebar.toggle': ['Ctrl+b'],
   'sidebar.tabOutline': ['Alt+1'],
   'sidebar.tabComments': ['Alt+2'],
-  'comments.toggleVisibility': ['Alt+c'],
   'review.highlight': ['Ctrl+h'],
   'review.comment': ['Ctrl+n'],
   'review.strike': ['Ctrl+d'],

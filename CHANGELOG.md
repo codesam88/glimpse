@@ -33,6 +33,10 @@ All notable changes to Glimpse. Format based on
 - **Settings dialog invisible** — the settings dialog reused `.diagram-modal`
   which had no surface styling, so it was transparent. `.diagram-modal` now
   has a real dialog surface (background, border, padding, shadow).
+- **HTML comments read-only routing** — `<!-- -->` comments are invisible in
+  the viewer and sidebar-only (gated, default off); their context menu no
+  longer offers Edit/Reply/Delete and the mutation helpers early-return with
+  "HTML comments are read-only".
 
 ### Changed
 
@@ -52,6 +56,11 @@ All notable changes to Glimpse. Format based on
 - **Comment dialog** — adding a comment or reply now opens a dialog with
   author (auto-filled and persisted) and text, OK/Cancel; Enter submits,
   Shift+Enter inserts a newline, Escape/backdrop cancels.
+- **Three comment-visibility toggles** — `Show CriticMarkup comments`
+  (default on), `Show Obsidian %% comments` (default on), `Show HTML
+  comments` (default off) in the Review menu; gated rendering in both
+  viewer and sidebar, merged defaults for old installs. Removed the old
+  master `hideComments`/`Comments: muted/hidden` toggle.
 
 ## [0.1.0] — 2026-11-26
 
