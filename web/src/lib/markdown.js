@@ -111,6 +111,16 @@ export function getIncludeEmbedMode() {
   return includeEmbedMode
 }
 
+let showCriticComments = true
+let showObsidianComments = true
+let showHtmlComments = false
+export function setShowCriticComments(v) { showCriticComments = !!v }
+export function setShowObsidianComments(v) { showObsidianComments = !!v }
+export function setShowHtmlComments(v) { showHtmlComments = !!v }
+export function getShowCriticComments() { return showCriticComments }
+export function getShowObsidianComments() { return showObsidianComments }
+export function getShowHtmlComments() { return showHtmlComments }
+
 function includePlaceholderPlugin(md) {
   // Single-bracket include forms: [!foo.md] (bang) and [foo.md] (bare) both
   // embed; labeled [text](foo.md) and reference-style [foo][bar] stay links.
@@ -321,6 +331,25 @@ export function createMarkdown() {
   md.inline.ruler.before('critic_comment', 'critic_comment_nested', (state, silent) => {
     const start = state.pos
     if (!state.src.startsWith('{>>', start)) return false
+    if (!showCriticComments) {
+      // skip rendering entirely: advance past the whole comment
+      let depth = 0
+      let closeIndex = -1
+      let i = start
+      while (i < state.src.length) {
+        if (state.src.startsWith('{>>', i)) { depth++; i += 3; continue }
+        if (state.src.startsWith('<<}', i)) {
+          depth--
+          if (depth === 0) { closeIndex = i; break }
+          i += 3
+          continue
+        }
+        i++
+      }
+      if (closeIndex === -1) return false
+      state.pos = closeIndex + 3
+      return true
+    }
     let depth = 0
     let closeIndex = -1
     let i = start
@@ -415,6 +444,10 @@ export function createMarkdown() {
     if (!marker) return false
     const closeIndex = state.src.indexOf(marker.close, start + marker.open.length)
     if (closeIndex === -1) return false
+    if (!showObsidianComments) {
+      state.pos = closeIndex + marker.close.length
+      return true
+    }
     if (silent) { state.pos = closeIndex + marker.close.length; return true }
     const inner = state.src.slice(start + marker.open.length, closeIndex)
     const cls = marker.block

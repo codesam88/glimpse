@@ -29,12 +29,13 @@ compatibility guide.
 | Typographer | smart quotes | no | yes | partial | typographer:true (quotes/dashes) |
 | Emoji shortcodes | `:smile:` | yes | no | **no (gap)** | not enabled |
 | GitHub alerts | `> [!NOTE]` | yes | no | **no (gap)** | not implemented |
-| CriticMarkup | `{++ ++}`, `{-- --}`, `{== ==}`, `{>> <<}`, `{~~ ~> ~~}` | no | no | yes (Glimpse) | review transforms; comments (`{>> <<}`) render as a marker chip only (text lives in the comments sidebar) |
+| CriticMarkup | `{++ ++}`, `{-- --}`, `{== ==}`, `{>> <<}`, `{~~ ~> ~~}` | no | no | yes (Glimpse) | review transforms; comments (`{>> <<}`) render as a marker chip only (text lives in the comments sidebar); all new markup created by Glimpse is CriticMarkup (`{++ ++}` insert, `{-- --}` delete, `{== ==}` highlight, `{>> <<}` comment); sidebar visibility toggled by "Show CriticMarkup comments" (default on) |
 | Transclusion | `[!path.md]` or `[path.md]` (single-bracket forms embed) | no | no | yes (Glimpse) | single bracket = embed (`!` optional, Obsidian-style); labeled `[text](path.md)` = link; renders as a block at the anchor, degrades to a link inside headings/tables/inline emphasis |
 | Heading anchors | `{#id}` | no | yes | yes | pandoc subset |
 | Diagrams | fenced mermaid/plantuml/etc. | no | no | yes (Glimpse) | rendered client-side |
 | Frontmatter | `---` YAML | no | yes | stripped (not rendered) | gray-matter |
-| Obsidian comments | `%% ... %%` | no | no | yes (Glimpse) | muted spans |
+| Obsidian comments | `%% ... %%`, `%%%% ... %%%%` | no | no | read/edit compat only (never created by Glimpse) | muted spans; sidebar visibility toggled by "Show Obsidian %% comments" (default on) |
+| HTML comments | `<!-- ... -->` | yes (stripped) | yes | no (never created by Glimpse) | invisible in viewer; sidebar-only, gated by "Show HTML comments" (default off); read-only (no edit/reply/delete) |
 
 ## Divergences summary
 - Raw HTML: passes through but is DOMPurify-sanitized (≈ GFM's sanitized subset).

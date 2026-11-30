@@ -35,6 +35,26 @@ outline.
 - **Configurable keybindings** — `window.setKeybinding()`; sensible defaults
   everywhere (shortcuts shown in the menus).
 
+## Review & comments
+
+Glimpse supports three comment syntaxes in markdown. All *new* markup created
+from the UI (insert `{++ ++}`, delete `{-- --}`, highlight `{== ==}`, comment
+`{>> <<}`) is written as CriticMarkup.
+
+| Syntax | Viewer | Sidebar (default) | Created by Glimpse |
+|---|---|---|---|
+| HTML `<!-- -->` | invisible (stripped) | off | never (read-only) |
+| CriticMarkup `{>> <<}` (and `{++}`, `{--}`, `{==}`) | chip only | on | yes — all review actions |
+| Obsidian `%% %%` / `%%%% %%%%` | muted span | on | never (read/edit compat) |
+
+The sidebar visibility of each kind is controlled by the Review menu toggles
+`Show CriticMarkup comments`, `Show Obsidian %% comments`, and `Show HTML
+comments` (defaults above). Accept (`Accept all`/`Accept sel`) keeps
+additions/highlights content, drops deletions and comments, and keeps the new
+side of substitutions; Reject does the inverse (keeps deletions, drops
+additions, keeps highlights, drops comments, keeps the old side of
+substitutions).
+
 ## Install
 
 Grab a bundle from [Releases](https://github.com/codesam88/glimpse/releases):

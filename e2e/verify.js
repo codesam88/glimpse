@@ -405,6 +405,80 @@ check(
   JSON.stringify(critic),
 )
 
+// Comment kinds: defaults + toggles + HTML read-only.
+const { writeFileSync: _cws } = await import('node:fs')
+const { join: _cjoin } = await import('node:path')
+const { tmpdir: _ctmp } = await import('node:os')
+const commentsPath = _cjoin(_ctmp(), 'glimpse-e2e-comments.md')
+_cws(commentsPath, '# Comments test\\n\\nvisible text\\n\\n<!-- html comment -->\\n\\n{>> critic comment <<}\\n\\n%% obsidian comment %%\\n')
+await page.locator('input[type=file]').setInputFiles(commentsPath)
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForTimeout(1200)
+
+// defaults: no HTML card, critic chip+card, obsidian span+card
+const htmlCards0 = await page.locator('.comment-card').filter({ hasText: 'html comment' }).count()
+check('comments default: no HTML card', htmlCards0 === 0, `${htmlCards0}`)
+const criticChips0 = await page.locator('#rendered .critic.comment').count()
+check('comments default: critic chip present', criticChips0 >= 1, `${criticChips0}`)
+const criticCards0 = await page.locator('.comment-card').filter({ hasText: 'critic comment' }).count()
+check('comments default: critic card present', criticCards0 >= 1, `${criticCards0}`)
+const obsidianSpans0 = await page.locator('#rendered .obsidian-comment').count()
+check('comments default: obsidian span present', obsidianSpans0 >= 1, `${obsidianSpans0}`)
+const obsidianCards0 = await page.locator('.comment-card').filter({ hasText: 'obsidian comment' }).count()
+check('comments default: obsidian card present', obsidianCards0 >= 1, `${obsidianCards0}`)
+
+// toggle HTML comments on via Review menu
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover .menu-item').filter({ hasText: 'Show HTML comments' }).first().click()
+await page.waitForTimeout(1200)
+const htmlCardsOn = await page.locator('.comment-card').filter({ hasText: 'html comment' }).count()
+check('toggle HTML on: HTML card appears', htmlCardsOn >= 1, `${htmlCardsOn}`)
+
+// HTML card has no Edit affordance
+const htmlCard = page.locator('.comment-card').filter({ hasText: 'html comment' }).first()
+await htmlCard.click({ button: 'right' })
+await page.waitForTimeout(200)
+const editBtnHtml = await page.locator('.context-menu button').filter({ hasText: 'Edit' }).count()
+const replyBtnHtml = await page.locator('.context-menu button').filter({ hasText: 'Reply' }).count()
+check('HTML card context menu has no Edit/Reply', editBtnHtml === 0 && replyBtnHtml === 0, `edit=${editBtnHtml} reply=${replyBtnHtml}`)
+await page.locator('body').click({ position: { x: 5, y: 5 } }).catch(() => {})
+await page.waitForTimeout(100)
+
+// toggle HTML back off
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover .menu-item').filter({ hasText: 'Show HTML comments' }).first().click()
+await page.waitForTimeout(800)
+
+// toggle Obsidian off then on
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover .menu-item').filter({ hasText: 'Show Obsidian' }).first().click()
+await page.waitForTimeout(1200)
+const obsidianSpansOff = await page.locator('#rendered .obsidian-comment').count()
+const obsidianCardsOff = await page.locator('.comment-card').filter({ hasText: 'obsidian comment' }).count()
+check('toggle Obsidian off: span+card gone', obsidianSpansOff === 0 && obsidianCardsOff === 0, `spans=${obsidianSpansOff} cards=${obsidianCardsOff}`)
+// re-enable
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover .menu-item').filter({ hasText: 'Show Obsidian' }).first().click()
+await page.waitForTimeout(800)
+
+// toggle Critic off then on
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover .menu-item').filter({ hasText: 'Show CriticMarkup' }).first().click()
+await page.waitForTimeout(1200)
+const criticChipsOff = await page.locator('#rendered .critic.comment').count()
+const criticCardsOff = await page.locator('.comment-card').filter({ hasText: 'critic comment' }).count()
+check('toggle Critic off: chip+card gone', criticChipsOff === 0 && criticCardsOff === 0, `chips=${criticChipsOff} cards=${criticCardsOff}`)
+// re-enable
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover .menu-item').filter({ hasText: 'Show CriticMarkup' }).first().click()
+await page.waitForTimeout(800)
+
 const pageErrs = pageErrors.length
 check('zero page errors', pageErrs === 0, pageErrors.slice(0, 3).join(' | '))
 check('zero external requests', external.length === 0, external.slice(0, 3).join(' | '))

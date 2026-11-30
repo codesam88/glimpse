@@ -15,7 +15,7 @@
 
 ## %% toggle behavior
 - %%inline%% and %%%%block%%%% render as muted spans (class obsidian-comment; block adds obsidian-comment-block).
-- Toggle button switches muted vs hidden (CSS display:none), default muted. Persisted as hideComments.
+- Replaced by per-kind toggles: Show CriticMarkup comments (default on), Show Obsidian %% comments (default on), Show HTML comments (default off). Persisted in `settings`.
 - <!-- --> HTML comments pass through as HTML and are stripped by DOMPurify (html:true); verified render shows no comment output.
 
 ## Trixie gate
