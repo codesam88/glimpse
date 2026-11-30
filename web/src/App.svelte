@@ -21,7 +21,6 @@
   let error = ''
   let md
   let zoom = 1
-  let diagramsEnabled = true
   let hideComments = false
   // review modes
   let reviewMode = null // null | 'highlight' | 'note'
@@ -153,7 +152,7 @@
     await tick()
     const root = document.querySelector('#rendered')
     if (root) {
-      if (diagramsEnabled) await renderDiagrams(root)
+      await renderDiagrams(root)
       const included = await fillIncludes(root, 0, new Set(), baseDir)
       currentIncludedPaths = included
       await watchIncluded()
@@ -714,7 +713,7 @@
         ph.dataset.rendered = ''
         ph.innerHTML = ''
       })
-      if (diagramsEnabled) await renderDiagrams(root)
+      await renderDiagrams(root)
     }
     requestAnimationFrame(() => restoreAnchor(a))
   }
@@ -1669,21 +1668,6 @@
   }
   function resetZoom() { zoom = 1; applyZoom(); persist('zoom', zoom) }
 
-  async function toggleDiagrams() {
-    const a = captureAnchor()
-    diagramsEnabled = !diagramsEnabled
-    const root = document.querySelector('#rendered')
-    if (root) {
-      root.querySelectorAll('.diagram-placeholder').forEach((ph) => {
-        ph.dataset.rendered = ''
-        ph.innerHTML = ''
-      })
-      if (diagramsEnabled) await renderDiagrams(root)
-    }
-    persist('diagramsEnabled', diagramsEnabled)
-    requestAnimationFrame(() => restoreAnchor(a))
-  }
-
   async function rerenderDiagrams() {
     const a = captureAnchor()
     const root = document.querySelector('#rendered')
@@ -1692,7 +1676,7 @@
       ph.dataset.rendered = ''
       ph.innerHTML = ''
     })
-    if (diagramsEnabled) await renderDiagrams(root)
+    await renderDiagrams(root)
     requestAnimationFrame(() => restoreAnchor(a))
   }
 
@@ -1793,7 +1777,6 @@
       'zoom.reset': resetZoom,
       'view.toggleSplit': toggleViewMode,
       'view.split': toggleViewMode,
-      'view.diagrams': toggleDiagrams,
       'sidebar.toggle': toggleSidebar,
       'sidebar.tabOutline': () => setSidebarTab('outline'),
       'sidebar.tabComments': () => setSidebarTab('comments'),
@@ -1861,8 +1844,6 @@
         }
         const z = await store.get('zoom')
         if (z !== null && z !== undefined) zoom = Number(z) || 1
-        const dg = await store.get('diagramsEnabled')
-        if (dg !== null && dg !== undefined) diagramsEnabled = !!dg
         applyTheme(theme)
         const hc = await store.get('hideComments')
         if (hc !== null && hc !== undefined) hideComments = !!hc
@@ -1903,8 +1884,6 @@
         if (t) { try { theme = JSON.parse(t) } catch { theme = t.replace(/^"|"$/g, '') } }
         const z = localStorage.getItem('zoom')
         if (z) zoom = Number(JSON.parse(z)) || zoom
-        const dg = localStorage.getItem('diagramsEnabled')
-        if (dg) diagramsEnabled = !!JSON.parse(dg)
         const stb = localStorage.getItem('sidebarTab')
         if (stb) {
           try {
@@ -2028,7 +2007,6 @@
         { separator: true },
         { label: 'Load fixture', icon: 'refresh', run: () => { loadFixture() } },
         { label: 'Load review fixture', icon: 'refresh', run: () => { loadReviewFixture() } },
-        { label: `Diagrams: ${diagramsEnabled ? 'on' : 'off'}`, icon: 'chart-bar', run: () => { toggleDiagrams() } },
         { label: `Comments: ${hideComments ? 'hidden' : 'muted'}`, icon: 'comment', run: () => { toggleComments() } },
       ] : []),
     ]}
@@ -2041,15 +2019,13 @@
       { id: 'nav.forward', label: 'Forward', icon: 'arrow-right', shortcut: getAction('nav.forward').shortcut, disabled: navIndex >= navHistory.length - 1, run: () => registryRunAction('nav.forward') },
       { separator: true },
       { id: 'view.toggleSplit', label: `Split view${viewMode === 'split' ? ' (on)' : ''}`, icon: 'split', shortcut: getAction('view.toggleSplit').shortcut, run: () => registryRunAction('view.toggleSplit') },
-      { id: 'view.diagrams', label: `Diagrams: ${diagramsEnabled ? 'on' : 'off'}`, icon: 'chart-bar', shortcut: getAction('view.diagrams').shortcut, run: () => registryRunAction('view.diagrams') },
+      { label: `Embed linked markdown: ${settings.embedLinkedMarkdown ? 'on' : 'off'}`, icon: 'split', checked: settings.embedLinkedMarkdown, run: () => { settings.embedLinkedMarkdown = !settings.embedLinkedMarkdown; persistSettings(); applySettingsSideEffects(); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
       { separator: true },
       { label: 'Mermaid', icon: 'chart-bar', checked: settings.diagramTypes.mermaid !== false, run: () => { settings.diagramTypes.mermaid = !(settings.diagramTypes.mermaid !== false); persistSettings(); rerenderDiagrams() } },
       { label: 'PlantUML', icon: 'chart-bar', checked: settings.diagramTypes.plantuml !== false, run: () => { settings.diagramTypes.plantuml = !(settings.diagramTypes.plantuml !== false); persistSettings(); rerenderDiagrams() } },
       { label: 'Graphviz/DOT', icon: 'chart-bar', checked: settings.diagramTypes.dot !== false, run: () => { settings.diagramTypes.dot = !(settings.diagramTypes.dot !== false); persistSettings(); rerenderDiagrams() } },
       { label: 'WaveDrom', icon: 'chart-bar', checked: settings.diagramTypes.wavedrom !== false, run: () => { settings.diagramTypes.wavedrom = !(settings.diagramTypes.wavedrom !== false); persistSettings(); rerenderDiagrams() } },
       { label: 'Nomnoml', icon: 'chart-bar', checked: settings.diagramTypes.nomnoml !== false, run: () => { settings.diagramTypes.nomnoml = !(settings.diagramTypes.nomnoml !== false); persistSettings(); rerenderDiagrams() } },
-      { separator: true },
-      { label: `Embed linked markdown: ${settings.embedLinkedMarkdown ? 'on' : 'off'}`, icon: 'split', checked: settings.embedLinkedMarkdown, run: () => { settings.embedLinkedMarkdown = !settings.embedLinkedMarkdown; persistSettings(); applySettingsSideEffects(); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
       { separator: true },
       ...THEMES.map((t) => ({
         id: 'theme.' + t.id,
@@ -2438,7 +2414,10 @@
   :global(.diagram-placeholder.diagram-fullwidth) { width: 100%; max-width: none; }
   :global(.diagram-placeholder.diagram-fullwidth svg) { width: 100% !important; height: auto !important; max-width: none !important; }
   .diagram-modal-backdrop { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.85); display: flex; align-items: center; justify-content: center; padding: 1rem; }
-  .diagram-modal { position: relative; max-width: 95vw; max-height: 95vh; }
+  .diagram-modal { position: relative; max-width: 95vw; max-height: 95vh; background: var(--app-bg); color: var(--app-fg); border: 1px solid var(--app-border); border-radius: 8px; padding: 1rem 1.25rem; box-shadow: 0 8px 32px rgba(0,0,0,0.35); min-width: min(22rem, 90vw); }
+  .diagram-modal-body { padding: .5rem 0 0; }
+  .settings-modal label { display: flex; gap: .5rem; align-items: center; margin: .5rem 0; }
+  .settings-modal h3 { margin: 0 0 .5rem; }
   .diagram-modal-close { position: absolute; top: -2.2rem; right: 0; width: 32px; height: 32px; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-toolbar-bg); color: var(--app-fg); cursor: pointer; }
   .diagram-modal-body { display: flex; align-items: center; justify-content: center; }
   .diagram-modal-body svg { max-width: 95vw; max-height: 90vh; width: auto; height: auto; }

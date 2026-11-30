@@ -16,8 +16,6 @@ const META = {
 
   'view.toggleSplit': { label: 'Split view', icon: 'split' },
   'view.split': { label: 'Split view', icon: 'split' },
-  'view.diagrams': { label: 'Diagrams', icon: 'chart-bar' },
-
   'sidebar.toggle': { label: 'Toggle sidebar', icon: 'chevron-right' },
   'sidebar.tabOutline': { label: 'Outline tab', icon: 'chevron-right' },
   'sidebar.tabComments': { label: 'Comments tab', icon: 'comment' },

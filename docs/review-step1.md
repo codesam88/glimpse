@@ -15,7 +15,7 @@
 - Scroll sync both directions, rAF-throttled, syncing guard, mouseenter active-pane.
 - Preview re-render debounced 350ms reusing `hashText` cache.
 - Save via plugin-fs; self-write echo suppressed by `lastSavedHash` hash compare in watcher.
-- Persisted: dark, zoom, diagramsEnabled, paneLeft.
+- Persisted: dark, zoom, paneLeft.
 - CSP: dropped `ws:`/`wss:` from `connect-src` (now `'self'` only). Dev HMR may need ws; not separable in shared conf, recorded here.
 
 ## Build
