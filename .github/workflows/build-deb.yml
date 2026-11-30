@@ -102,7 +102,7 @@ jobs:
             ${{ inputs.distro-tag }}-npm-
 
       - name: Install Tauri CLI
-        run: npm install -g @tauri-apps/cli@2
+        run: npm install -g @tauri-apps/cli@2.13.0
 
       - name: Build web
         working-directory: web
@@ -125,6 +125,27 @@ jobs:
 
       - name: Clean stale bundles (target/ is cache-restored)
         run: rm -rf src-tauri/target/release/bundle
+
+      - name: Seed Tauri GStreamer plugin cache (offline bundle fix)
+        # CLI >=2.13 downloads libgsttauriasset for every deb bundle and aborts
+        # on hash mismatch (flaky in CI). Glimpse never uses asset://, but the
+        # bundler fetches unconditionally, so seed its tools cache from the
+        # vendored copy (hash-verified) instead of the network.
+        # See src-tauri/tools/README.md.
+        run: |
+          set -eu
+          VENDORED="src-tauri/tools/gstreamer-1.0/x86_64/libgsttauriasset.so"
+          PINNED="7E94585BD146E20022DF4FEE574F10967840BAE9DED3B5099A13B182CDB0D2F8"
+          ACTUAL="$(sha256sum "$VENDORED" | cut -d' ' -f1 | tr 'a-f' 'A-F')"
+          if [ "$ACTUAL" != "$PINNED" ]; then
+            echo "vendored GStreamer plugin hash mismatch: $ACTUAL (expected $PINNED)" >&2
+            echo "Refresh the vendored copy per src-tauri/tools/README.md." >&2
+            exit 1
+          fi
+          DEST="${XDG_CACHE_HOME:-$HOME/.cache}/tauri/gstreamer-1.0/x86_64"
+          mkdir -p "$DEST"
+          cp "$VENDORED" "$DEST/libgsttauriasset.so"
+          echo "seeded $DEST/libgsttauriasset.so ($ACTUAL)"
 
       - name: Tauri build (${{ inputs.bundle }})
         working-directory: src-tauri
