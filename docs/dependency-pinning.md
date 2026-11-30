@@ -23,6 +23,28 @@ below. Every channel has a recorded pin and a documented update path.
 | linuxdeploy (AppImage) | accepted residual — hash-pinned upstream (unverified) | n/a | Manual; claim not yet verified in bundler source |
 | e2e Playwright browsers | local-only float | n/a | Installed locally via `npx playwright install`; not part of release builds |
 
+## Zizmor waivers (audited, keep minimal)
+
+Inline `# zizmor: ignore[...]` suppressions are a last resort — prefer fixing.
+Each waiver below was verified against the raw finding:
+
+- `unpinned-images` (`build-deb.yml` container image): the image is a
+  required `workflow_call` input; the pin lives at the call sites in
+  `release.yml` (digest-pinned, Dependabot-bumped). Parameterizing is the
+  point — accepted.
+- `cache-poisoning` (`ci.yml` setup-node npm cache): the flagged workflow
+  triggers only on `push` to main/tags and `workflow_dispatch` — no
+  `pull_request` trigger, and Actions caches are branch-isolated, so no
+  untrusted run can plant a cache entry that a release build restores.
+  `codeql.yml` does run on PRs but shares no cache keys with these jobs.
+  Accepted.
+- `self-repository` (`release.yml` local `uses: ./...`): WAIVED, not fixed.
+  The `$/.github/...` syntax is real (GitHub since July 2026, strictly
+  better) but our blocking actionlint gate rejects it — verified on v1.7.7
+  and latest v1.7.12. Adopting it would red every release build. Revisit
+  when actionlint accepts the syntax. Residual risk here is nil: no step
+  mutates the working tree before the reusable workflow is resolved.
+
 ## Rule
 
 Release builds take no unpinned inputs except the documented exceptions above
