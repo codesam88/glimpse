@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   setup:
@@ -29,6 +29,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve version
         id: v
@@ -49,10 +50,10 @@ jobs:
   trixie-deb:
     name: Trixie deb
     needs: setup
-    uses: ./.github/workflows/build-deb.yml
+    uses: ./.github/workflows/build-deb.yml  # zizmor: ignore[self-repository]
     with:
       bundle: deb
-      image: debian:trixie-slim
+      image: debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
       distro-tag: trixie
       version: ${{ needs.setup.outputs.version }}
     permissions:
@@ -61,10 +62,10 @@ jobs:
   ubuntu24-deb:
     name: Ubuntu 24.04 deb
     needs: setup
-    uses: ./.github/workflows/build-deb.yml
+    uses: ./.github/workflows/build-deb.yml  # zizmor: ignore[self-repository]
     with:
       bundle: deb
-      image: ubuntu:24.04
+      image: ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a
       distro-tag: ubuntu24
       version: ${{ needs.setup.outputs.version }}
     permissions:
@@ -74,10 +75,10 @@ jobs:
     name: Trixie appimage
     needs: setup
     if: needs.setup.outputs.is_tag == 'true' || github.event_name == 'workflow_dispatch'
-    uses: ./.github/workflows/build-deb.yml
+    uses: ./.github/workflows/build-deb.yml  # zizmor: ignore[self-repository]
     with:
       bundle: appimage
-      image: debian:trixie-slim
+      image: debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
       distro-tag: trixie
       version: ${{ needs.setup.outputs.version }}
     permissions:
@@ -125,6 +126,8 @@ jobs:
   publish:
     name: Publish
     needs: [setup, collect]
+    permissions:
+      contents: write
     # always()+result-check: the skipped AppImage leg on main pushes must not
     # skip-propagate through collect into this job (transitive needs skip).
     if: always() && !failure() && !cancelled() && needs.setup.result == 'success' && needs.collect.result == 'success'

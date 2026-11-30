@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container:
-      image: ${{ inputs.image }}
+      image: ${{ inputs.image }}  # zizmor: ignore[unpinned-images]
     env:
       DEBIAN_FRONTEND: noninteractive
       CARGO_TERM_COLOR: always
@@ -49,18 +49,19 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node (from .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
 
-      - name: Install Node 22
+      - name: Install Rust (toolchain from rust-toolchain.toml)
         run: |
-          curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-          apt-get install -y --no-install-recommends nodejs
-          node --version
-          npm --version
-
-      - name: Install Rust stable
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          cd src-tauri
+          "$HOME/.cargo/bin/rustup" show active-toolchain
           "$HOME/.cargo/bin/rustc" --version
           "$HOME/.cargo/bin/cargo" --version
 
@@ -101,9 +102,6 @@ jobs:
           restore-keys: |
             ${{ inputs.distro-tag }}-npm-
 
-      - name: Install Tauri CLI
-        run: npm install -g @tauri-apps/cli@2.13.0
-
       - name: Build web
         working-directory: web
         run: npm ci && npm run build
@@ -122,6 +120,9 @@ jobs:
           /tmp/actionlint
           shellcheck --version | head -n 2
           find .github/workflows -name '*.yml' -print0 | xargs -0 /tmp/actionlint
+          curl -sSfL https://github.com/woodruffw/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz | tar xz -C /tmp zizmor
+          /tmp/zizmor --version
+          /tmp/zizmor .github/workflows/
 
       - name: Clean stale bundles (target/ is cache-restored)
         run: rm -rf src-tauri/target/release/bundle
@@ -147,22 +148,33 @@ jobs:
           cp "$VENDORED" "$DEST/libgsttauriasset.so"
           echo "seeded $DEST/libgsttauriasset.so ($ACTUAL)"
 
+      - name: Cargo lockfile drift gate
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          source "$HOME/.cargo/env"
+          cargo metadata --locked --format-version 1 >/dev/null
+
       - name: Tauri build (${{ inputs.bundle }})
         working-directory: src-tauri
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
+          BUNDLE: ${{ inputs.bundle }}
         run: |
           source "$HOME/.cargo/env"
           CONFIG_ARGS=()
           if [ -n "$VERSION" ]; then
             CONFIG_ARGS+=(--config "{\"version\":\"$VERSION\"}")
           fi
-          npx @tauri-apps/cli build --bundles ${{ inputs.bundle }} "${CONFIG_ARGS[@]}"
+          npx --yes @tauri-apps/cli@2.13.0 build --bundles "$BUNDLE" "${CONFIG_ARGS[@]}"
 
       - name: Record bundle artifacts
+        env:
+          DISTRO_TAG: ${{ inputs.distro-tag }}
+          BUNDLE: ${{ inputs.bundle }}
         run: |
-          echo "### ${{ inputs.distro-tag }} ${{ inputs.bundle }} bundles" >> "$GITHUB_STEP_SUMMARY"
+          echo "### ${DISTRO_TAG} ${BUNDLE} bundles" >> "$GITHUB_STEP_SUMMARY"
           find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.AppImage' \) -printf '%f %s bytes\n' | tee -a "$GITHUB_STEP_SUMMARY"
           sha256sum src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/appimage/*.AppImage 2>/dev/null || true
 
@@ -181,7 +193,7 @@ jobs:
         run: |
           source "$HOME/.cargo/env"
           if ! command -v cargo-deny >/dev/null 2>&1; then
-            cargo install cargo-deny --locked
+            cargo install cargo-deny --version 0.20.2 --locked
           fi
           cargo deny check licenses bans sources
 
@@ -192,7 +204,7 @@ jobs:
         run: |
           source "$HOME/.cargo/env"
           if ! command -v cargo-audit >/dev/null 2>&1; then
-            cargo install cargo-audit --locked || exit 0
+            cargo install cargo-audit --version 0.22.2 --locked || exit 0
           fi
           cargo audit || true
 
