@@ -85,6 +85,23 @@ npm --prefix e2e test        # canonical e2e (needs preview server on :4173)
 cd src-tauri && cargo build  # desktop shell (system webkit libs needed)
 ```
 
+### Git hooks
+
+Hooks auto-install on `npm ci --prefix web` (via the `prepare` script, which
+runs husky from the repo root). What each hook runs:
+
+- `pre-commit`: `git diff --check` (whitespace errors) + full eslint
+  (`npm --prefix web run lint`). No auto-fix; failures print the eslint
+  output.
+- `pre-push`: full eslint again (cheap; catches amended commits). svelte-check
+  and cargo stay CI-only.
+
+If `web/node_modules` is missing the hook fails with a one-line message
+telling you to run `npm ci --prefix web` instead of silently skipping. Hooks
+invoke binaries through `npm` (no network fetch); `--no-verify` is available
+as an emergency escape hatch, but a bypassed push must be followed by green CI
+before anything else stacks on it.
+
 See [AGENTS.md](AGENTS.md) for the development workflows, quality gates, and
 conventions.
 
