@@ -72,6 +72,24 @@ the current main branch is published as the `rolling` release.
 
 Self-contained: nothing resolves dependencies outside this repo.
 
+### Launcher (optional)
+
+A `justfile` at the repo root mirrors the CI commands for local DX. Install
+`just` exactly:
+
+```
+cargo install just --locked --version 1.59.0
+```
+
+Then `just --list` shows the public recipes: the concern groups
+(`check`, `test`, `audit`, `verify`), the runtime suites (`web-test`,
+`web-e2e`) and lifecycle (`build`, `dev`, `preview`). No tool-level
+recipes — groups call the tools directly. CI keeps calling the raw commands explicitly by design; the
+justfile must mirror them — if you change a CI step, update the matching
+recipe in the same change.
+
+### Raw commands
+
 ```
 npm --prefix web install     # frontend deps
 npm --prefix web run dev     # dev server http://127.0.0.1:5173

@@ -17,6 +17,7 @@ below. Every channel has a recorded pin and a documented update path.
 | actionlint | exact version in curl URL | `.github/workflows/build-deb.yml` | Manual bump |
 | cargo-deny | exact `--version` in workflow | `.github/workflows/build-deb.yml` | Manual bump; verify installed version exists on crates.io |
 | cargo-audit | exact `--version` in workflow | `.github/workflows/build-deb.yml` | Manual bump (non-blocking) |
+| just (local launcher) | exact version 1.59.0 | `justfile`, `docs/dependency-pinning.md` | `cargo install just --locked --version 1.59.0`; verify `just --list` |
 | license-checker | exact devDependency version | `web/package.json` | Manual bump; run `npx license-checker` locally |
 | husky (git hooks) | exact devDependency version 9.1.7 | `web/package.json`, `web/package-lock.json` | Manual bump; verify `npm ci --prefix web` installs hooks (`prepare` script) and `just --list`/hooks still pass |
 | zizmor | pinned release binary in CI | `.github/workflows/build-deb.yml` | Manual bump of recorded version |
