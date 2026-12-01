@@ -18,6 +18,7 @@ below. Every channel has a recorded pin and a documented update path.
 | cargo-deny | exact `--version` in workflow | `.github/workflows/build-deb.yml` | Manual bump; verify installed version exists on crates.io |
 | cargo-audit | exact `--version` in workflow | `.github/workflows/build-deb.yml` | Manual bump (non-blocking) |
 | license-checker | exact devDependency version | `web/package.json` | Manual bump; run `npx license-checker` locally |
+| husky (git hooks) | exact devDependency version 9.1.7 | `web/package.json`, `web/package-lock.json` | Manual bump; verify `npm ci --prefix web` installs hooks (`prepare` script) and `just --list`/hooks still pass |
 | zizmor | pinned release binary in CI | `.github/workflows/build-deb.yml` | Manual bump of recorded version |
 | Bundled GStreamer plugin | hash-pinned vendored file | `src-tauri/tools/...` + workflow check | Manual refresh per `src-tauri/tools/README.md` |
 | linuxdeploy (AppImage) | accepted residual — hash-pinned upstream (unverified) | n/a | Manual; claim not yet verified in bundler source |
