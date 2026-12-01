@@ -8,6 +8,8 @@ name: CI
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -87,6 +89,61 @@ jobs:
           path: web/dist
           if-no-files-found: error
           retention-days: 7
+
+  e2e:
+    name: E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node (from .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0  # zizmor: ignore[cache-poisoning]
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web
+        working-directory: web
+        run: npm ci && npm run build
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0  # zizmor: ignore[cache-poisoning]
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('e2e/package-lock.json') }}
+          restore-keys: |
+            playwright-
+
+      - name: Install e2e dependencies
+        run: npm --prefix e2e ci
+
+      - name: Install Playwright chromium
+        run: npx --prefix e2e playwright install chromium --with-deps
+
+      - name: Start preview server
+        run: |
+          npm --prefix web run preview -- --port 4173 --host 127.0.0.1 &
+          for _ in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:4173/ >/dev/null; then
+              echo "preview ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "preview did not start" >&2
+          exit 1
+
+      - name: Run e2e
+        run: npm --prefix e2e test
+
+      - name: Stop preview server
+        if: always()
+        run: pkill -f "vite preview" || true
 
   # Packaging/publishing moved to release.yml (runs on main pushes = rolling
   # releases, and on v* tags = real releases). Required checks follow there.
