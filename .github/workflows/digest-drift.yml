@@ -1,0 +1,72 @@
+name: Digest drift check
+
+on:
+  schedule:
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  digest-drift:
+    name: Digest drift check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check container image digests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          resolve_digest() {
+            # $1: image ref like "debian:trixie-slim" or "ubuntu:24.04"
+            local image="$1"
+            local name="${image%%:*}"
+            local tag="${image#*:}"
+            local token
+            token="$(curl -sSf "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/${name}:pull" \
+              | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')"
+            curl -sSf \
+              -H "Authorization: Bearer ${token}" \
+              -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
+              "https://registry-1.docker.io/v2/library/${name}/manifests/${tag}" \
+            | python3 -c 'import sys,json; d=json.load(sys.stdin); print(next(m["digest"] for m in d["manifests"] if m["platform"].get("architecture")=="amd64" and m["platform"].get("os")=="linux"))'
+          }
+
+          pinned_digest() {
+            # $1: image name (without tag), e.g. "debian:trixie-slim"
+            local img="$1"
+            grep -oE "${img}@sha256:[a-f0-9]+" .github/workflows/release.yml \
+              | head -n 1 | cut -d@ -f2
+          }
+
+          check() {
+            local image="$1"   # e.g. debian:trixie-slim
+            local new_digest old_digest
+            new_digest="$(resolve_digest "${image}")"
+            old_digest="$(pinned_digest "${image}")"
+
+            if [ -z "${old_digest}" ]; then
+              echo "::error::No pinned digest found for ${image} in .github/workflows/release.yml" >&2
+              exit 1
+            fi
+
+            if [ "${old_digest}" != "${new_digest}" ]; then
+              echo "Digest drift detected for ${image}:" >&2
+              echo "  old pin: ${old_digest}" >&2
+              echo "  new digest: ${new_digest}" >&2
+              echo "Update the pins in .github/workflows/release.yml and verify with a deb build." >&2
+              exit 1
+            fi
+
+            echo "${image}: ${old_digest} (up to date)"
+          }
+
+          check "debian:trixie-slim"
+          check "ubuntu:24.04"
