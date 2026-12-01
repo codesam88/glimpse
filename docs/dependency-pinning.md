@@ -9,7 +9,7 @@ below. Every channel has a recorded pin and a documented update path.
 | npm (e2e) | `package-lock.json` (committed) + exact `engines.node` | `e2e/package-lock.json`, `e2e/package.json` | Dependabot (weekly) + manual PR; verify `npm ci` |
 | Cargo (src-tauri) | `Cargo.lock` (committed) | `src-tauri/Cargo.lock` | Dependabot (weekly, grouped) + manual PR; gate `cargo metadata --locked` |
 | Tauri CLI | exact version in workflow | `.github/workflows/build-deb.yml` (`@tauri-apps/cli@2.13.0`) | Manual bump; verify deb build |
-| Container images (debian/ubuntu) | digest `@sha256:<amd64 digest>` | `.github/workflows/release.yml` | Dependabot docker ecosystem (weekly) bump PRs; verify deb build on both distros |
+| Container images (debian/ubuntu) | digest `@sha256:<amd64 digest>` | `.github/workflows/release.yml` | Monthly drift-check workflow (`.github/workflows/digest-drift.yml`) + manual bump; Dependabot does NOT cover workflow `image:` fields; verify deb build on both distros |
 | apt packages inside image | Debian stable (float, accepted) | `.github/workflows/build-deb.yml` | Floor set by image digest; accepted float |
 | Rust toolchain | `rust-toolchain.toml` channel (minor track) | `src-tauri/rust-toolchain.toml` | Manual minor bump; `rustup show active-toolchain` auto-installs |
 | Node | `.nvmrc` exact version | `.nvmrc` (root) | Manual bump; update `engines.node` in web/e2e package.json; verify `npm ci` + build + test |
@@ -30,7 +30,7 @@ Each waiver below was verified against the raw finding:
 
 - `unpinned-images` (`build-deb.yml` container image): the image is a
   required `workflow_call` input; the pin lives at the call sites in
-  `release.yml` (digest-pinned, Dependabot-bumped). Parameterizing is the
+  `release.yml` (digest-pinned, monthly drift-checked). Parameterizing is the
   point — accepted.
 - `cache-poisoning` (`ci.yml` setup-node npm cache + Playwright browser
   cache): accepted. Poisoning would require planting a cache entry that a
