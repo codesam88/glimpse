@@ -10,13 +10,15 @@
     "test": "vitest run",
     "lint": "eslint src",
     "types": "tsc --noEmit --allowJs --checkJs --strict false --target es2022 --moduleResolution bundler --module esnext --skipLibCheck --noImplicitAny false src/lib/keymap.js src/lib/reviewTransforms.js src/lib/transclude.js src/lib/slug.js src/lib/comments.js src/lib/actions.js src/lib/icons.js",
-    "check": "svelte-check"
+    "check": "svelte-check",
+    "prepare": "cd .. && husky"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "eslint": "^9.39.5",
     "eslint-plugin-svelte": "^3.24.1",
     "fast-check": "^4.11.0",
+    "husky": "9.1.7",
     "jsdom": "^31.0.1",
     "license-checker": "^25.0.1",
     "svelte": "^5.57.3",

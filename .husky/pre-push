@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+# pre-push: full eslint again (svelte-check/cargo stay CI-only)
+
+if [ ! -d "web/node_modules" ]; then
+  echo "husky: web/node_modules missing — run 'npm ci --prefix web' first" >&2
+  exit 1
+fi
+
+npm --prefix web run lint

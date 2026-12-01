@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+# pre-commit: whitespace errors + full eslint (no auto-fix)
+
+if [ ! -d "web/node_modules" ]; then
+  echo "husky: web/node_modules missing — run 'npm ci --prefix web' first" >&2
+  exit 1
+fi
+
+git diff --check || exit 1
+
+npm --prefix web run lint
