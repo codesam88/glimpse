@@ -21,7 +21,7 @@ below. Every channel has a recorded pin and a documented update path.
 | zizmor | pinned release binary in CI | `.github/workflows/build-deb.yml` | Manual bump of recorded version |
 | Bundled GStreamer plugin | hash-pinned vendored file | `src-tauri/tools/...` + workflow check | Manual refresh per `src-tauri/tools/README.md` |
 | linuxdeploy (AppImage) | accepted residual — hash-pinned upstream (unverified) | n/a | Manual; claim not yet verified in bundler source |
-| e2e Playwright browsers | local-only float | n/a | Installed locally via `npx playwright install`; not part of release builds |
+| e2e Playwright browsers | CI-installed per lockfile version, cached | `.github/workflows/ci.yml` (e2e job) | `npx playwright install chromium --with-deps` in CI; cache key hashes `e2e/package-lock.json`; no version drift beyond lockfile |
 
 ## Zizmor waivers (audited, keep minimal)
 
@@ -32,12 +32,11 @@ Each waiver below was verified against the raw finding:
   required `workflow_call` input; the pin lives at the call sites in
   `release.yml` (digest-pinned, Dependabot-bumped). Parameterizing is the
   point — accepted.
-- `cache-poisoning` (`ci.yml` setup-node npm cache): the flagged workflow
-  triggers only on `push` to main/tags and `workflow_dispatch` — no
-  `pull_request` trigger, and Actions caches are branch-isolated, so no
-  untrusted run can plant a cache entry that a release build restores.
-  `codeql.yml` does run on PRs but shares no cache keys with these jobs.
-  Accepted.
+- `cache-poisoning` (`ci.yml` setup-node npm cache + Playwright browser
+  cache): accepted. Poisoning would require planting a cache entry that a
+  privileged run later restores — but Actions caches are branch-isolated:
+  fork-PR runs can only write fork-scoped entries, which `main` runs never
+  restore. (Solo repo; no same-repo contributor branches exist.)
 - `self-repository` (`release.yml` local `uses: ./...`): WAIVED, not fixed.
   The `$/.github/...` syntax is real (GitHub since July 2026, strictly
   better) but our blocking actionlint gate rejects it — verified on v1.7.7
