@@ -88,7 +88,15 @@ new theme/dark-toggle/heading pins). One deviation handled in-phase:
 Tailwind preflight flattens UA content typography that app.css never
 defined, so a TEMP `#rendered`-scoped UA guard + e2e heading pin hold
 the reading view until preset typography lands in Phase 3 (guard says
-DELETE in Phase 3). `html` background is now preset-derived — accepted.
+DELETE in Phase 3). Status 2026-12-02: Phase 1 DONE (menubar menus on Skeleton Menu:
+root + Trigger + Positioner + Content + Item + Separator; hand-rolled
+rect measurement, window listeners and old popover CSS deleted; Floating-UI
+flip/slide/overflowPadding/fitViewport replaces it; `{#if open}` kept so
+closed menus contribute no duplicate testids; installed API has no
+per-item onSelect (root dispatches via value) and no `avoidCollisions`
+flag (flip/slide/overflowPadding used instead); new ArrowDown e2e pin,
+all prior menu/viewport/hit-test/Escape checks green).
+Phase 2 next: dialogs.
 
 Rejected alternatives: shadcn-svelte vendored subset (theming would still
 be ours — contradicts the purpose); Skeleton v3 line (no Menu/Dialog);
