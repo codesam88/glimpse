@@ -1,0 +1,123 @@
+---
+status: open
+priority: p1
+area: web
+---
+
+# Skeleton adoption: library + preset theming (v5 line, not v3)
+
+## 1. Problem / purpose
+
+Owner decision: current hand-rolled styling is not worth keeping; adopt a
+component library *and its theming* instead of restyling primitives with our
+own tokens. Goal is a coherent out-of-the-box look (light + dark) across app
+chrome: menubar/quickbar menus, dialogs, sidebar tabs, buttons, inputs,
+cards, banners. Markdown pipeline, CriticMarkup, diagram engines,
+transclusion, CodeMirror editing, Tauri shell, and CSP are NOT part of this
+change (only chrome gets restyled; CodeMirror gutter var + diagram palettes
+need explicit mapping decisions, see §7).
+
+## 2. Verified blockers (spike 2026-12-02, scratch evidence has expired)
+
+Viability spike ran a stock Skeleton app on our exact toolchain
+(vite 8.3.8, svelte 5.59.1, @sveltejs/vite-plugin-svelte 7.3.2, Node 24):
+
+- **Target the v5 line, not v3.** `@skeletonlabs/skeleton-svelte@5.0.7` /
+  `@skeletonlabs/skeleton@5.0.6` (both Nov 2026, MIT). The "v3" product
+  (`skeleton@3.2.2` + `skeleton-svelte@1.5.3`) has NO Menu/DropdownMenu and
+  no Dialog (only a snippet-API Modal) — it fails our component inventory.
+  v5 has Dialog + Menu in-package (one dependency family).
+- **Q1 Vite 8: PASS.** `vite build` unmodified on 8.3.8 (rolldown-vite);
+  peers accept us (`@tailwindcss/vite` allows `^5||^6||^7||^8`;
+  skeleton-svelte wants `svelte ^5.40.0`). Docs' install snippet wrongly
+  imports `@vitejs/plugin-svelte` — must be `@sveltejs/vite-plugin-svelte`.
+- **Q2 TypeScript: NOT required.** Build passes with no `typescript`
+  devDependency; svelte-check still type-checks via its own transitive
+  `typescript` copy. Consequence: no toolchain change, no source rewrite —
+  the TS question is closed and independent of this migration.
+- **Q3 SvelteKit leakage: none.** Zero `$app/` / `sveltekit` hits in
+  package sources or the built bundle (949 files scanned). BUT: export-map
+  strictness — deep imports (`…/dist/components/…`) are rejected at build;
+  import from the package root only.
+- **Q4 Theming + dark toggle: works.** Stock `cerberus` preset via
+  `data-theme`, `data-mode="dark"` flips surfaces
+  (`oklch(0.99 0 0)` → `oklch(0.18 0 0)`), menu (3 menuitems, Esc closes)
+  and dialog open/close by role, zero runtime errors, zero build warnings
+  about themes. REQUIRED integration detail: `data-mode` is inert until
+  the app declares `@custom-variant dark (&:where([data-mode=dark],
+  [data-mode=dark] *))` (position-independent, after the imports).
+- **Footprint:** 60 new transitive packages (34× `@zag-js/*` @1.49.0,
+  `@floating-ui/*`, `@internationalized/date`), ALL MIT except 2×
+  Apache-2.0 (`@internationalized/date`, `@swc/helpers`) — passes a
+  permissive-only license gate. Spike `dist/`: 316K total
+  (CSS 129K/gzip 13K, JS 188K/gzip 60K). Zero peer-dependency warnings.
+- **CSP:** built `index.html` is clean (one external stylesheet, no inline
+  `<style>`, no remote URLs, offline-safe). Caveat: zag positioners write
+  inline `style` *attributes* at runtime — covered by the existing
+  `style-src 'unsafe-inline'`, no policy change needed.
+- **Two structural gotchas for implementation:** (a) Portal renders into
+  `document.body`, outside `#app` — e2e selectors and any DOM-sanitization
+  assumptions must account for it. (b) Tailwind v4 auto content-detection
+  scans the Vite project root — stray vendored `.svelte`/`.html` under
+  `web/` (fixtures, scratch) silently inflate the bundle; use explicit
+  `@source` control, not the default scan.
+
+## 3. Strategy
+
+Phase 0 — pipeline + preset + shell (no behavior change): Tailwind v4 via
+`@tailwindcss/vite` (plugin order per docs: tailwind before svelte),
+preset theme + `data-mode` dark toggle wired, one screen rendered.
+Done when: build green, theme + toggle verified in e2e, old visuals still
+live side-by-side behind no flag (chrome-first migration, see below).
+
+Phase 1 — menubar/quickbar Menu → Skeleton menu (hardest hand-rolled code;
+Floating-UI collision handling replaces manual rect math; existing e2e
+menu/popover checks must pass unchanged).
+
+Phase 2 — dialogs (settings/comment/insert) → Skeleton Dialog
+(portal + focus trap + proper Escape; keep dialog copy/behavior identical).
+
+Phase 3 — sidebar tabs, icon buttons, inputs, comment cards, banners.
+
+Phase 4 — delete dead CSS (`app.css` chrome rules, Menu.svelte,
+`themes.js` if presets fully replace it — see §7 open decisions) and
+confirm no orphaned vars/tokens.
+
+Rejected alternatives: shadcn-svelte vendored subset (theming would still
+be ours — contradicts the purpose); Skeleton v3 line (no Menu/Dialog);
+SMUI (9.2MB/43 deps, solo maintainer, Sass vs CSS vars); Flowbite
+(Tailwind + SvelteKit-dashboard surface, wrong shape); bits-ui-only
+(kept as fallback if v5 migration stalls — it solves behavior without a
+look, which is no longer the goal).
+
+## 4. Steps (scope + done-criteria)
+
+- P0: pipeline + preset + dark toggle on a shell screen. Done: build
+  green, e2e asserts theme attr + toggle flips surface, zero new lint/type
+  errors, versions recorded in the pinning doc.
+- P1: menu migration. Done: all existing menu e2e checks green
+  (visibility, viewport clamping, Escape/outside-click, single-open).
+- P2: dialogs. Done: dialog e2e (open/save/cancel/reply/focus) green.
+- P3: remaining chrome. Done: full e2e ALL GREEN, no visual leftovers.
+- P4: deletion + dead-code sweep. Done: `git grep` for old tokens/classes
+  returns nothing; bundle size recorded before/after.
+- Left out (explicit): custom theme design beyond preset choice + minimal
+  token mapping; `.mmd`/diagram palettes; CodeMirror theme (except the
+  gutter var — decided in §7); packaging/AppImage; TS rewrite.
+
+## 5. Out of scope
+
+- TS source rewrite (answered by spike: not required; separate track).
+- Any change to markdown pipeline, review semantics, transclusion,
+  diagram engines, Tauri shell, CSP.
+- Visual QA beyond preset + mapping (no bespoke design work in this plan).
+
+## 6. Open decisions (owner, before build)
+
+1. Preset theme: default `cerberus`, or pick from the Skeleton preset
+   gallery? Dark mode default on or off?
+2. The 5 custom themes: delete entirely, or keep one custom theme as an
+   option alongside presets?
+3. CodeMirror gutter var + diagram engine palettes: remap onto the
+   preset, or leave as-is (documented divergence)?
+4. Surface order: menubar → dialogs → rest, or dialogs first?
