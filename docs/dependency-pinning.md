@@ -7,6 +7,10 @@ below. Every channel has a recorded pin and a documented update path.
 |---|---|---|---|
 | npm (web) | `package-lock.json` (committed) + exact `engines.node` | `web/package-lock.json`, `web/package.json` | Dependabot (weekly, grouped) + manual PR; verify `npm ci` + `npm test` + `npm run build` |
 | npm (e2e) | `package-lock.json` (committed) + exact `engines.node` | `e2e/package-lock.json`, `e2e/package.json` | Dependabot (weekly) + manual PR; verify `npm ci` |
+| `tailwindcss` (web, CSS engine) | exact devDependency `4.3.5` | `web/package.json`, `web/package-lock.json` | Dependabot (npm, weekly grouped) + manual PR; verify `npm ci` + `npm run build` |
+| `@tailwindcss/vite` (web, Vite plugin) | exact devDependency `4.3.5` | `web/package.json`, `web/package-lock.json` | Dependabot (npm, weekly grouped) + manual PR; verify `npm ci` + `npm run build` |
+| `@skeletonlabs/skeleton` (web, core CSS) | exact devDependency `5.0.7` | `web/package.json`, `web/package-lock.json` | Dependabot (npm, weekly grouped) + manual PR; verify `npm ci` + `npm run build` |
+| `@skeletonlabs/skeleton-svelte` (web, components) | exact devDependency `5.0.7` | `web/package.json`, `web/package-lock.json` | Dependabot (npm, weekly grouped) + manual PR; verify `npm ci` + `npm run build` |
 | Cargo (src-tauri) | `Cargo.lock` (committed) | `src-tauri/Cargo.lock` | Dependabot (weekly, grouped) + manual PR; gate `cargo metadata --locked` |
 | Tauri CLI | exact version in workflow | `.github/workflows/build-deb.yml` (`@tauri-apps/cli@2.13.0`) | Manual bump; verify deb build |
 | Container images (debian/ubuntu) | digest `@sha256:<amd64 digest>` | `.github/workflows/release.yml` | Monthly drift-check workflow (`.github/workflows/digest-drift.yml`) + manual bump; Dependabot does NOT cover workflow `image:` fields; verify deb build on both distros |

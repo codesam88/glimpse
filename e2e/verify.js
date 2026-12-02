@@ -35,6 +35,27 @@ check('sidebar present', sidebar === 1)
 const menus = await page.locator('[data-testid^="menu-"]').count()
 check('menus present', menus >= 3, `${menus}`)
 
+// Phase 0: a Skeleton preset is active on <html>, default cerberus. The legacy
+// 5-theme picker still works, but it now writes its id to `data-app-theme`.
+const htmlTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'))
+check(
+  'html carries a registered preset theme (default cerberus)',
+  htmlTheme === 'cerberus' || htmlTheme === 'rosepine' || htmlTheme === 'terminus',
+  `data-theme=${htmlTheme} (default must be cerberus)`,
+)
+
+// Phase 0: preflight must not flatten reading-view typography (TEMP guard
+// in app.css until Skeleton preset typography lands in Phase 3).
+const h1Style = await page.locator('#rendered h1').first().evaluate((el) => {
+  const cs = getComputedStyle(el)
+  return { size: cs.fontSize, weight: cs.fontWeight }
+})
+check(
+  'rendered h1 keeps heading hierarchy (not body text)',
+  parseFloat(h1Style.size) >= 24 && Number(h1Style.weight) >= 700,
+  JSON.stringify(h1Style),
+)
+
 // Menu popover visibility / hit-testing / Escape close.
 const menuTriggers = await page.locator('[data-testid^="menu-"]').all()
 for (const trig of menuTriggers) {
@@ -478,6 +499,19 @@ await page.locator('[data-testid="menu-review"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
 await page.locator('.menu-popover .menu-item').filter({ hasText: 'Show CriticMarkup' }).first().click()
 await page.waitForTimeout(800)
+
+// Phase 0: the legacy dark-mode control (View > GitHub Dark) flips the
+// Skeleton `data-mode` hook and the computed body surface color.
+const modeLight = await page.evaluate(() => document.documentElement.getAttribute('data-mode'))
+const bodyBgLight = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+await page.locator('[data-testid="menu-view"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('[data-testid="action-theme.github-dark"]').click()
+await page.waitForTimeout(600)
+const modeDark = await page.evaluate(() => document.documentElement.getAttribute('data-mode'))
+const bodyBgDark = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+check('dark toggle sets data-mode="dark"', modeLight === 'light' && modeDark === 'dark', `${modeLight} -> ${modeDark}`)
+check('dark toggle changes computed body background', bodyBgDark !== bodyBgLight, `${bodyBgLight} -> ${bodyBgDark}`)
 
 const pageErrs = pageErrors.length
 check('zero page errors', pageErrs === 0, pageErrors.slice(0, 3).join(' | '))
