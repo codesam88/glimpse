@@ -1,5 +1,5 @@
 ---
-status: open
+status: in-progress
 priority: p1
 area: web
 ---
@@ -112,12 +112,28 @@ look, which is no longer the goal).
   diagram engines, Tauri shell, CSP.
 - Visual QA beyond preset + mapping (no bespoke design work in this plan).
 
-## 6. Open decisions (owner, before build)
+## 6. Decisions (recorded 2026-12-02 — ready to execute)
 
-1. Preset theme: default `cerberus`, or pick from the Skeleton preset
-   gallery? Dark mode default on or off?
-2. The 5 custom themes: delete entirely, or keep one custom theme as an
-   option alongside presets?
-3. CodeMirror gutter var + diagram engine palettes: remap onto the
-   preset, or leave as-is (documented divergence)?
-4. Surface order: menubar → dialogs → rest, or dialogs first?
+1. Preset set: ship three — `cerberus` (default; neutral Geist-like tool
+   aesthetic, proven in spike), `rosepine` (warm popular alternative),
+   `terminus` (dark-first distinctive option). Each adapts to light/dark
+   via `data-mode`; the existing mode toggle is kept. Swapping a preset is
+   a one-line import change if any of these disappoint.
+2. Old themes: DELETED. `themes.js` and the app.css chrome rules go away
+   in Phase 4; no fallback, no compat layer.
+3. CodeMirror gutter: remap, don't leave. Today's coupling is two
+   `html.dark`-scoped gutter rules over otherwise-default CodeMirror
+   (`extensions` is empty). Migration: (a) move the dark selector to
+   `data-mode="dark"` (the `html.dark` hook dies with the old themes —
+   silent fallback to defaults if missed), (b) add a tiny
+   `EditorView.theme()` extension reading the active preset's CSS vars for
+   gutter/caret/selection, so the editor follows any preset automatically.
+4. Diagrams: derive, don't duplicate. Only mermaid has per-theme palettes
+   today (`themeVariables` ×5); plantuml/graphviz/wavedrom/nomnoml already
+   run engine defaults. Migration: build mermaid `themeVariables` at
+   runtime from the active preset via `getComputedStyle` — one function,
+   correct for every preset including future customs. Other engines stay
+   on defaults (status quo, no regression).
+5. Surfaces + order: menubar/quickbar menu → dialogs → sidebar/tabs,
+   inputs, comment cards, banners → Phase 4 dead-code deletion.
+   One-way per surface; old and new styling never coexist.
