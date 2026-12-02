@@ -121,34 +121,73 @@ for (const trig of menuTriggers) {
   check(`menu closes on Escape (${tid})`, !stillOpen, stillOpen ? 'still open' : '')
 }
 
-// Only one popover visible at a time: opening a second closes the first.
+// Every menu observation goes through this: labels, disabled flags,
+// highlighted index, and whether the popover owns focus. Reporting all of
+// them makes a stale/hover-driven highlight fail as itself instead of as a
+// mystery index (CI once read an index from a menu that was not open).
+const menuState = () =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('.menu-popover')].map((pop) => {
+      const items = [...pop.querySelectorAll('[role="menuitem"]')]
+      return {
+        labels: items.map((el) => el.querySelector('.menu-item-label')?.textContent?.trim() ?? ''),
+        disabled: items.map((el) =>
+          el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('data-disabled')),
+        highlighted: items.findIndex((el) => el.hasAttribute('data-highlighted')),
+        focused: pop.contains(document.activeElement),
+      }
+    }))
+
+// A closing menu can stay mounted for a frame. Wait for the DOM to settle
+// instead of sleeping, so a stale popover cannot leak into the next check.
+const popoverCountSettles = (predicate) =>
+  page.waitForFunction(predicate, undefined, { timeout: 2000 })
+    .then(() => true).catch(() => false)
+
+// Only one popover visible at a time: opening a second closes the first,
+// leaving exactly the View menu mounted.
 const allTrigs = await page.locator('[data-testid^="menu-"]').all()
 if (allTrigs.length >= 2) {
   await allTrigs[0].click()
   await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
   await allTrigs[1].click()
-  await page.waitForTimeout(200)
-  const visibleCount = await page.locator('.menu-popover').count()
-  check('only one menu popover visible at a time', visibleCount <= 1, `${visibleCount} visible`)
+  const single = await popoverCountSettles(
+    () => document.querySelectorAll('.menu-popover').length === 1,
+  )
+  const afterSecond = await menuState()
+  check(
+    'only one menu popover visible at a time',
+    single && afterSecond.length === 1 && afterSecond[0].labels[0] === 'Back',
+    JSON.stringify(afterSecond),
+  )
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(100)
+  const allClosed = await popoverCountSettles(
+    () => document.querySelectorAll('.menu-popover').length === 0,
+  )
+  check('menus close before the keyboard check', allClosed, allClosed ? '' : 'a popover is still mounted')
 }
 
 // Phase 1: Skeleton/Zag keyboard navigation. Zag keeps DOM focus on the menu
 // content and expresses the focused item via data-highlighted (plus
-// aria-activedescendant); ArrowDown must advance that item.
+// aria-activedescendant); ArrowDown must highlight an item and advance it.
+await page.mouse.move(0, 0)
 await page.locator('[data-testid="menu-file"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
-const highlightedIndex = () =>
-  page.evaluate(() => {
-    const items = [...document.querySelectorAll('.menu-popover [role="menuitem"]')]
-    return items.findIndex((el) => el.hasAttribute('data-highlighted'))
-  })
+const menu0 = await menuState()
+const measuringFileMenu = menu0.length === 1 && menu0[0].labels[0] === 'Open' && menu0[0].focused
+check('ArrowDown test measures the focused File menu', measuringFileMenu, JSON.stringify(menu0))
+const firstEnabled = menu0[0] ? menu0[0].disabled.indexOf(false) : -1
 await page.keyboard.press('ArrowDown')
-const highlightedFirst = await highlightedIndex()
+const menu1 = await menuState()
 await page.keyboard.press('ArrowDown')
-const highlightedNext = await highlightedIndex()
-check('ArrowDown moves focus to the next menuitem', highlightedFirst === 0 && highlightedNext > highlightedFirst, `first=${highlightedFirst} next=${highlightedNext}`)
+const menu2 = await menuState()
+check(
+  'ArrowDown highlights the first enabled menuitem and advances',
+  measuringFileMenu && menu1[0]?.highlighted === firstEnabled &&
+    menu2[0]?.highlighted > menu1[0]?.highlighted &&
+    menu2[0]?.disabled[menu2[0].highlighted] === false,
+  JSON.stringify({ before: menu0, afterFirst: menu1, afterSecond: menu2 }),
+)
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
 
