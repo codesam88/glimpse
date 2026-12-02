@@ -110,8 +110,17 @@ kept; old-theme vars untouched for Phase 4; new ArrowRight/Enter tab
 pin mutation-checked; full suite green). Phase 4 next: deletion. Status 2026-12-02: Phase 4a DONE (dead-CSS
 sweep with two-source proof per rule; TEMP guard resolved as permanent
 scoped rules — installed Skeleton has no prose preset, only class
-utilities; heading pin + mutation check hold it). Remaining for 4b:
-themes.js removal, preset switcher, mermaid derivation, :root cleanup.
+utilities; heading pin + mutation check hold it). Phase 4b DONE 2026-12-02:
+`themes.js` deleted; View menu carries the three presets + an explicit Dark
+mode item (`data-theme`/`data-mode`, persisted as `theme`/`dark`); every
+`html.dark` reader (app.css CodeMirror + critic rules, App note shadow,
+PlantUML) migrated to `data-mode`/paired preset tokens; mermaid
+`themeVariables` derived per render from live `--color-surface-*`/
+`--color-primary-*`/`--color-warning-*` tokens (oklch→hex, light+dark,
+mutation-checked e2e legibility pin); all `--app-*`/`--md-*`/`--code-*`/
+`--table-*`/`--link-color` vars removed with their consumers rewritten to
+preset tokens. Remaining: nothing but docs prose (README/CHANGELOG still
+describe the five old themes).
 
 Rejected alternatives: shadcn-svelte vendored subset (theming would still
 be ours — contradicts the purpose); Skeleton v3 line (no Menu/Dialog);

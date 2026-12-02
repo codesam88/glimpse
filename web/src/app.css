@@ -32,51 +32,44 @@
 #rendered hr { margin: 0.5em auto; border-style: inset; border-width: 1px; }
 #rendered table { border-collapse: separate; border-spacing: 2px; }
 
-:root {
-  --app-bg: #ffffff;
-  --app-fg: #1f2328;
-  --app-toolbar-bg: #f6f8fa;
-  --app-header-bg: #eaeef2;
-  --app-border: #d0d7de;
-  --app-accent: #0969da;
-  --md-bg: #ffffff;
-  --md-fg: #1f2328;
-  --link-color: #0969da;
-  --code-bg: #f6f8fa;
-  --code-fg: #1f2328;
-  --table-border: #d0d7de;
-  --table-header-bg: #f6f8fa;
-  --table-zebra-bg: #f6f8fa;
-  color-scheme: light;
-}
-html.dark { color-scheme: dark; }
-/* CodeMirror editor line-number gutter follows dark themes */
-html.dark .editor-pane .cm-gutters { background: var(--app-toolbar-bg); color: var(--app-fg); border-color: var(--app-border); }
-html.dark .editor-pane .cm-activeLineGutter { background: var(--code-bg); }
+/* Preset tokens only: chrome follows --color-* (light/dark via the paired
+   `*-50-950` names, which load-bearing `color-scheme` flips from data-mode).
+   No app-owned colour variables. */
 :root { font-family: system-ui, -apple-system, sans-serif; }
-body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: var(--app-bg); color: var(--app-fg); }
+body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: var(--color-surface-50-950); color: var(--color-surface-950-50); }
 #app { height: 100vh; display: flex; flex-direction: column; }
 * { box-sizing: border-box; }
-a { color: var(--link-color); }
+a { color: var(--color-primary-600-400); }
 
-/* CriticMarkup (markdown-it-critic) */
+/* CodeMirror chrome follows the active preset in both modes. Selectors are
+   one class more specific than CodeMirror's base theme so they win. */
+.editor-pane .cm-editor .cm-gutters { background: var(--color-surface-100-900); color: var(--color-surface-600-400); border-color: var(--color-surface-200-800); }
+.editor-pane .cm-editor .cm-activeLineGutter { background: var(--color-surface-200-800); }
+.editor-pane .cm-editor .cm-activeLine { background: var(--color-surface-100-900); }
+.editor-pane .cm-editor .cm-cursor,
+.editor-pane .cm-editor .cm-dropCursor { border-left-color: var(--color-primary-500); }
+.editor-pane .cm-editor .cm-selectionLayer .cm-selectionBackground { background: var(--color-primary-200-800); }
+.editor-pane .cm-editor.cm-focused .cm-selectionLayer .cm-selectionBackground { background: var(--color-primary-300-700); }
+
+/* CriticMarkup (markdown-it-critic). Paired preset tokens give every preset
+   a legible light *and* dark treatment with no mode-specific rules. */
 .rendered ins {
-  background: #d4edda;
-  color: #155724;
+  background: var(--color-success-100-900);
+  color: var(--color-success-contrast-100-900);
   text-decoration: none;
   padding: 0 0.15em;
   border-radius: 3px;
 }
 .rendered del {
-  background: #f8d7da;
-  color: #721c24;
+  background: var(--color-error-100-900);
+  color: var(--color-error-contrast-100-900);
   text-decoration: line-through;
   padding: 0 0.15em;
   border-radius: 3px;
 }
 .rendered mark {
-  background: #fff3cd;
-  color: #664d03;
+  background: var(--color-warning-100-900);
+  color: var(--color-warning-contrast-100-900);
   padding: 0 0.15em;
   border-radius: 3px;
 }
@@ -91,19 +84,14 @@ a { color: var(--link-color); }
 }
 .rendered del:has(> img) img { opacity: 0.55; }
 .rendered .critic.comment {
-  background: #e7f1ff;
-  color: #084298;
+  background: var(--color-primary-100-900);
+  color: var(--color-primary-contrast-100-900);
   font-style: italic;
   padding: 0 0.2em;
   border-radius: 3px;
-  border: 1px dashed #9ec5fe;
+  border: 1px dashed var(--color-primary-300-700);
 }
 .rendered ins.break { font-weight: 600; }
-
-html.dark .rendered ins { background: #1f3b2d; color: #9be9a8; }
-html.dark .rendered del { background: #3b1f24; color: #f5a3a8; }
-html.dark .rendered mark { background: #3b3317; color: #ffe08a; }
-html.dark .rendered .critic.comment { background: #1f2a3b; color: #9ec5fe; border-color: #3b5a8a; }
 
 @media print {
   .rendered ins,

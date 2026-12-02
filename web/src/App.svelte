@@ -6,7 +6,7 @@
   import { EditorView } from '@codemirror/view'
   import { sanitizeHtml, renderDiagrams, setDiagramTypeEnabled } from './lib/diagrams.js'
   import { setIncludeEmbedMode, setShowCriticComments, setShowObsidianComments, setShowHtmlComments } from './lib/markdown.js'
-  import { THEMES, DEFAULT_THEME, applyTheme } from './lib/themes.js'
+  import { PRESETS, PRESET_LABELS, DEFAULT_PRESET, normalizePreset, isLegacyDarkTheme, applyAppearance } from './lib/appearance.js'
   import { transformCriticMarkup, wrapWithMarkers } from './lib/reviewTransforms.js'
   // transclude runtime uses fillIncludes (no text expansion)
   import { replaceOuterContent, removeOuter, insertReplyInside, parseCommentTree, ownCommentText, findCommentNodeAtOffset, findOuterAt, flattenComments, replaceObsidianAt, removeObsidianAt } from './lib/comments.js'
@@ -17,7 +17,8 @@
   import { setRunners, setRunner, runAction as registryRunAction, getAction } from './lib/actions.js'
 
   let html = ''
-  let theme = DEFAULT_THEME
+  let themePreset = DEFAULT_PRESET
+  let darkMode = false
   let loading = true
   let error = ''
   let md
@@ -707,11 +708,9 @@
     }
   }
 
-  async function setTheme(next) {
+  async function applyAppearanceAndRerender() {
     const a = captureAnchor()
-    theme = next
-    applyTheme(theme)
-    persist('theme', theme)
+    applyAppearance({ preset: themePreset, dark: darkMode })
     const root = document.querySelector('#rendered')
     if (root) {
       root.querySelectorAll('.diagram-placeholder').forEach((ph) => {
@@ -721,6 +720,18 @@
       await renderDiagrams(root)
     }
     requestAnimationFrame(() => restoreAnchor(a))
+  }
+
+  async function setThemePreset(next) {
+    themePreset = normalizePreset(next)
+    persist('theme', themePreset)
+    await applyAppearanceAndRerender()
+  }
+
+  async function setDarkMode(next) {
+    darkMode = !!next
+    persist('dark', darkMode)
+    await applyAppearanceAndRerender()
   }
 
   async function saveFile() {
@@ -1809,7 +1820,8 @@
       'review.rejectSel': rejectSelection,
       'review.undo': undoReview,
       'review.redo': redoReview,    })
-    for (const t of THEMES) setRunner('theme.' + t.id, () => setTheme(t.id))
+    for (const p of PRESETS) setRunner('theme-preset-' + p, () => setThemePreset(p))
+    setRunner('theme-dark-mode', () => setDarkMode(!darkMode))
     const runAction = (actionId) => registryRunAction(actionId)
 
     const handleGlobalKeyDown = (e) => {
@@ -1846,14 +1858,13 @@
       try {
         const store = await getStore()
         const t = await store.get('theme')
-        if (t !== null && t !== undefined) theme = String(t)
-        else {
-          const d = await store.get('dark')
-          if (d !== null && d !== undefined) theme = d ? 'github-dark' : 'github-light'
-        }
+        const d = await store.get('dark')
+        themePreset = normalizePreset(t)
+        if (d !== null && d !== undefined) darkMode = !!d
+        else if (isLegacyDarkTheme(t)) darkMode = true
         const z = await store.get('zoom')
         if (z !== null && z !== undefined) zoom = Number(z) || 1
-        applyTheme(theme)
+        applyAppearance({ preset: themePreset, dark: darkMode })
         const st = await store.get('sidebarTab')
         if (st === 'outline' || st === 'comments') sidebarTab = st
         const so = await store.get('sidebarOpen')
@@ -1888,7 +1899,15 @@
     if (!isTauri()) {
       try {
         const t = localStorage.getItem('theme')
-        if (t) { try { theme = JSON.parse(t) } catch { theme = t.replace(/^"|"$/g, '') } }
+        let storedTheme = null
+        if (t) {
+          try { storedTheme = JSON.parse(t) } catch { storedTheme = t.replace(/^"|"$/g, '') }
+        }
+        themePreset = normalizePreset(storedTheme)
+        const d = localStorage.getItem('dark')
+        if (d !== null) {
+          try { darkMode = !!JSON.parse(d) } catch { darkMode = d === 'true' }
+        } else if (isLegacyDarkTheme(storedTheme)) darkMode = true
         const z = localStorage.getItem('zoom')
         if (z) zoom = Number(JSON.parse(z)) || zoom
         const stb = localStorage.getItem('sidebarTab')
@@ -1914,7 +1933,7 @@
           }
         }
       } catch (e) { console.warn(e) }
-      applyTheme(theme)
+      applyAppearance({ preset: themePreset, dark: darkMode })
       applyZoom()
       applySettingsSideEffects()
     }
@@ -2034,14 +2053,16 @@
       { label: 'WaveDrom', icon: 'chart-bar', checked: settings.diagramTypes.wavedrom !== false, run: () => { settings.diagramTypes.wavedrom = !(settings.diagramTypes.wavedrom !== false); persistSettings(); rerenderDiagrams() } },
       { label: 'Nomnoml', icon: 'chart-bar', checked: settings.diagramTypes.nomnoml !== false, run: () => { settings.diagramTypes.nomnoml = !(settings.diagramTypes.nomnoml !== false); persistSettings(); rerenderDiagrams() } },
       { separator: true },
-      ...THEMES.map((t) => ({
-        id: 'theme.' + t.id,
-        label: t.label,
+      ...PRESETS.map((p) => ({
+        id: 'theme-preset-' + p,
+        label: PRESET_LABELS[p],
         icon: '',
-        checked: theme === t.id,
+        testId: 'action-theme-preset-' + p,
+        checked: themePreset === p,
         shortcut: [],
-        run: () => registryRunAction('theme.' + t.id),
+        run: () => registryRunAction('theme-preset-' + p),
       })),
+      { id: 'theme-dark-mode', label: 'Dark mode', icon: '', testId: 'action-theme-dark-mode', checked: darkMode, shortcut: [], run: () => registryRunAction('theme-dark-mode') },
     ]}
   />
 
@@ -2441,7 +2462,7 @@
 {/if}
 
 <style>
-  .app-header { flex: 0 0 auto; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.25rem 0.5rem 0.4rem; background: var(--app-header-bg); border-bottom: 1px solid var(--app-border); z-index: 50; }
+  .app-header { flex: 0 0 auto; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.25rem 0.5rem 0.4rem; background: var(--color-surface-100-900); border-bottom: 1px solid var(--color-surface-200-800); z-index: 50; }
   .menubar { display: flex; align-items: center; gap: 0.15rem; min-width: 0; }
   .menubar :global(.menu-trigger) { height: 28px; border-color: transparent; background: transparent; }
   .menubar :global(.menu-trigger:hover) { background: rgba(128,128,128,0.15); }
@@ -2461,22 +2482,22 @@
   :global(.diagram-controls) { position: absolute; top: 0.4rem; right: 0.4rem; display: flex; gap: 0.25rem; opacity: 0; transition: opacity 0.15s; z-index: 5; }
   :global(.diagram-placeholder:hover .diagram-controls),
   :global(.diagram-placeholder:focus-within .diagram-controls) { opacity: 1; }
-  :global(.diagram-controls button) { width: 28px; height: 28px; padding: 0; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-toolbar-bg); color: var(--app-fg); cursor: pointer; font-size: 0.9rem; }
+  :global(.diagram-controls button) { width: 28px; height: 28px; padding: 0; border: 1px solid var(--color-surface-200-800); border-radius: 4px; background: var(--color-surface-100-900); color: var(--color-surface-950-50); cursor: pointer; font-size: 0.9rem; }
   :global(.diagram-placeholder.diagram-fullwidth) { width: 100%; max-width: none; }
   :global(.diagram-placeholder.diagram-fullwidth svg) { width: 100% !important; height: auto !important; max-width: none !important; }
   .diagram-modal-backdrop { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.85); display: flex; align-items: center; justify-content: center; padding: 1rem; }
-  .diagram-modal { position: relative; max-width: 95vw; max-height: 95vh; background: var(--app-bg); color: var(--app-fg); border: 1px solid var(--app-border); border-radius: 8px; padding: 1rem 1.25rem; box-shadow: 0 8px 32px rgba(0,0,0,0.35); min-width: min(22rem, 90vw); }
+  .diagram-modal { position: relative; max-width: 95vw; max-height: 95vh; background: var(--color-surface-50-950); color: var(--color-surface-950-50); border: 1px solid var(--color-surface-200-800); border-radius: 8px; padding: 1rem 1.25rem; box-shadow: 0 8px 32px rgba(0,0,0,0.35); min-width: min(22rem, 90vw); }
   .diagram-modal-body { padding: .5rem 0 0; }
-  .diagram-modal-close { position: absolute; top: -2.2rem; right: 0; width: 32px; height: 32px; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-toolbar-bg); color: var(--app-fg); cursor: pointer; }
+  .diagram-modal-close { position: absolute; top: -2.2rem; right: 0; width: 32px; height: 32px; border: 1px solid var(--color-surface-200-800); border-radius: 4px; background: var(--color-surface-100-900); color: var(--color-surface-950-50); cursor: pointer; }
   .diagram-modal-body { display: flex; align-items: center; justify-content: center; }
   .diagram-modal-body svg { max-width: 95vw; max-height: 90vh; width: auto; height: auto; }
-  .zoom-stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--app-border); border-radius: 4px; overflow: hidden; background: var(--app-bg); height: 32px; }
-  .zoom-stepper button { border: none; border-radius: 0; height: 32px; padding: 0 0.6rem; background: var(--app-bg); color: var(--app-fg); }
-  .zoom-stepper button + button { border-left: 1px solid var(--app-border); }
+  .zoom-stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--color-surface-200-800); border-radius: 4px; overflow: hidden; background: var(--color-surface-50-950); height: 32px; }
+  .zoom-stepper button { border: none; border-radius: 0; height: 32px; padding: 0 0.6rem; background: var(--color-surface-50-950); color: var(--color-surface-950-50); }
+  .zoom-stepper button + button { border-left: 1px solid var(--color-surface-200-800); }
   .zoom-stepper .zoom-pct { min-width: 3.2rem; font-size: 0.85rem; cursor: pointer; }
 
   .file-label input { display: none; }
-  .status { color: var(--app-fg); opacity: 0.7; }
+  .status { color: var(--color-surface-950-50); opacity: 0.7; }
   .status.error { color: #b00020; opacity: 1; }
   .dirty { color: #b00020; font-size: 0.8rem; }
   .split { display: grid; flex: 1 1 auto; min-height: 0; gap: 0; }
@@ -2492,16 +2513,16 @@
   .editor-pane { height: 100%; min-height: 0; display: flex; flex-direction: column; }
   .preview-pane { height: 100%; min-height: 0; display: flex; flex-direction: row; }
   .preview-scroll { height: 100%; overflow: auto; padding: 0 1rem; position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
-  .sidebar { width: 280px; min-width: 280px; max-width: 280px; height: 100%; overflow: hidden; border-left: 1px solid var(--app-border); background: var(--app-toolbar-bg); color: var(--app-fg); display: flex; flex-direction: column; }
-  .sidebar-header { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem; border-bottom: 1px solid var(--app-border); position: sticky; top: 0; background: var(--app-toolbar-bg); z-index: 5; }
+  .sidebar { width: 280px; min-width: 280px; max-width: 280px; height: 100%; overflow: hidden; border-left: 1px solid var(--color-surface-200-800); background: var(--color-surface-100-900); color: var(--color-surface-950-50); display: flex; flex-direction: column; }
+  .sidebar-header { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem; border-bottom: 1px solid var(--color-surface-200-800); position: sticky; top: 0; background: var(--color-surface-100-900); z-index: 5; }
   :global(.sidebar-tabs) { display: flex; gap: 0.25rem; flex: 1; }
   :global(.sidebar-body) { padding: 0.5rem; flex: 1; overflow: auto; min-height: 0; }
-  .empty-state { color: var(--app-fg); opacity: 0.6; font-size: 0.85rem; }
+  .empty-state { color: var(--color-surface-950-50); opacity: 0.6; font-size: 0.85rem; }
   .outline-list { list-style: none; margin: 0; padding: 0; }
   .outline-item { margin: 0.15rem 0; }
-  .outline-link { display: block; width: 100%; text-align: left; background: transparent; border: none; color: var(--app-fg); cursor: pointer; font-size: 0.85rem; padding: 0.2rem 0.3rem; border-radius: 3px; }
+  .outline-link { display: block; width: 100%; text-align: left; background: transparent; border: none; color: var(--color-surface-950-50); cursor: pointer; font-size: 0.85rem; padding: 0.2rem 0.3rem; border-radius: 3px; }
   .outline-link:hover { background: rgba(128,128,128,0.15); }
-  .outline-link.active { font-weight: 700; color: var(--app-accent); }
+  .outline-link.active { font-weight: 700; color: var(--color-primary-600-400); }
   .comment-cards { display: flex; flex-direction: column; gap: 0.5rem; }
   .comment-card { text-align: left; width: 100%; cursor: pointer; }
   .comment-card.reply { margin-left: 1rem; }
@@ -2511,27 +2532,27 @@
   .comment-text-input { min-height: 3rem; resize: vertical; }
   .comment-edit-actions { display: flex; gap: 0.25rem; }
   .context-menu-backdrop { position: fixed; inset: 0; z-index: 900; }
-  .context-menu { position: fixed; z-index: 901; display: flex; flex-direction: column; gap: 0.25rem; min-width: 120px; padding: 0.4rem; border: 1px solid var(--app-border); border-radius: 6px; background: var(--app-toolbar-bg); box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
+  .context-menu { position: fixed; z-index: 901; display: flex; flex-direction: column; gap: 0.25rem; min-width: 120px; padding: 0.4rem; border: 1px solid var(--color-surface-200-800); border-radius: 6px; background: var(--color-surface-100-900); box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
   .context-menu button { justify-content: flex-start; }
   .comment-meta { font-size: 0.7rem; opacity: 0.7; }
-  .divider { background: var(--app-border); cursor: col-resize; }
-  .rendered { line-height: 1.6; color: var(--md-fg); background: var(--md-bg); }
+  .divider { background: var(--color-surface-200-800); cursor: col-resize; }
+  .rendered { line-height: 1.6; color: var(--color-surface-950-50); background: var(--color-surface-50-950); }
   .rendered :global(h1), .rendered :global(h2), .rendered :global(h3) { margin-top: 1.2em; }
-  .rendered :global(pre) { background: var(--code-bg); color: var(--code-fg); padding: 1rem; overflow: auto; border-radius: 6px; }
+  .rendered :global(pre) { background: var(--color-surface-100-900); color: var(--color-surface-950-50); padding: 1rem; overflow: auto; border-radius: 6px; }
   .rendered :global(code) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .rendered :global(.diagram-placeholder) { margin: 1rem 0; min-height: 2rem; }
   .rendered :global(svg) { overflow: visible; }
   .rendered :global(svg .note) { filter: drop-shadow(1px 2px 2px rgba(0,0,0,0.25)); }
-  html.dark .rendered :global(svg .note) { filter: drop-shadow(1px 2px 2px rgba(0,0,0,0.5)); }
+  :global([data-mode="dark"] .rendered svg .note) { filter: drop-shadow(1px 2px 2px rgba(0,0,0,0.5)); }
   .rendered :global(svg .noteText) { text-anchor: middle; }
   .rendered :global(table) { border-collapse: collapse; margin: 1rem 0; width: auto; }
-  .rendered :global(th), .rendered :global(td) { border: 1px solid var(--table-border); padding: 6px 13px; }
-  .rendered :global(th) { background: var(--table-header-bg); font-weight: 600; }
-  .rendered :global(tbody tr:nth-child(even)) { background: var(--table-zebra-bg); }
+  .rendered :global(th), .rendered :global(td) { border: 1px solid var(--color-surface-200-800); padding: 6px 13px; }
+  .rendered :global(th) { background: var(--color-surface-100-900); font-weight: 600; }
+  .rendered :global(tbody tr:nth-child(even)) { background: var(--color-surface-100-900); }
   .rendered :global(th), .rendered :global(td) { text-align: inherit; }
   .rendered :global(.diagram-error) { color: #b00020; border: 1px solid #b00020; padding: 0.5rem; border-radius: 4px; }
   .rendered :global(.ditaa-banner) { background: #fff3cd; color: #664d03; border: 1px solid #ffecb5; padding: 0.5rem; border-radius: 4px; margin-top: 0.5rem; }
-  .path { font-size: 0.8rem; color: var(--app-fg); opacity: 0.7; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path { font-size: 0.8rem; color: var(--color-surface-950-50); opacity: 0.7; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* CodeMirror fill */
   .editor-pane :global(.codemirror-wrapper) { height: 100%; min-height: 0; display: flex; flex-direction: column; }
   .editor-pane :global(.cm-editor) { height: 100%; min-height: 0; flex: 1 1 auto; }

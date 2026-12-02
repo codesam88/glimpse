@@ -30,8 +30,9 @@ outline.
   everything else), back/forward history, heading anchors via `{#id}`.
 - **Split view** — optional CodeMirror editor beside the preview; autosave,
   auto-reload, and conflict protection, all configurable in Settings.
-- **5 themes** — GitHub Light/Dark, VS Light/Dark+, Discord; diagram palettes
-  matched per theme.
+- **3 themes + dark mode** — Skeleton presets (Cerberus, Rose Pine,
+  Terminus) with an independent light/dark toggle; diagram palettes are
+  derived from the active preset.
 - **Configurable keybindings** — `window.setKeybinding()`; sensible defaults
   everywhere (shortcuts shown in the menus).
 
