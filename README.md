@@ -100,7 +100,7 @@ npm --prefix web run lint    # eslint
 npm --prefix web run check   # svelte-check (0 errors required)
 npm --prefix web run types   # tsc on the pure modules (JSDoc-typed)
 npm --prefix e2e install     # playwright
-npm --prefix e2e test        # canonical e2e (needs preview server on :4173)
+npm --prefix e2e test        # canonical e2e (starts/tears down its own preview)
 cd src-tauri && cargo build  # desktop shell (system webkit libs needed)
 ```
 
