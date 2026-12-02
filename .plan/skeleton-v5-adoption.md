@@ -176,3 +176,35 @@ look, which is no longer the goal).
 5. Surfaces + order: menubar/quickbar menu → dialogs → sidebar/tabs,
    inputs, comment cards, banners → Phase 4 dead-code deletion.
    One-way per surface; old and new styling never coexist.
+
+## 7. Post-migration desktop fixes (2026-12-02)
+
+Four reported desktop issues, all reproduced or explained in the Chromium/
+Firefox proxy before changing code. WebKitGTK is unavailable on the dev box,
+so the user's desktop remains the final verification.
+
+1. **Diagrams showed source, then only placeholders.** `renderDiagrams`
+   `return`ed from the whole function when a placeholder's type was disabled,
+   so a persisted disabled type (likely Mermaid, from the multi-select
+   confusion) left every later placeholder untouched. Fix: `continue`.
+   e2e now disables PlantUML and asserts every other type still renders,
+   then re-enables and asserts PlantUML comes back.
+2. **Menus looked multi-select.** `checked` added `active preset-tonal-primary`,
+   a filled row. Selection is now checkmark-only, with the check span always
+   present so labels align. Presets were already single-choice; the filled
+   rows made the mutual exclusion unreadable. e2e asserts exactly one preset
+   is checked and no checked row carries the filled class.
+3. **Debug fixtures unreachable.** The old `<details>` debug menu was dropped
+   during the menu migration and the replacement was gated behind
+   `?debug=1`/`--debug`/localStorage. File menu now has an always-visible
+   `Debug` heading with `Load fixture` / `Load review fixture` actions
+   (`debug.loadFixture`, `debug.loadReviewFixture`); the debug flag plumbing,
+   `debug.toggle`/`debug.forceToggle` actions and keybindings are removed.
+   The Tauri `get_debug_flag` command remains but is no longer consulted.
+4. **Settings updates were not reactive.** Diagram/comment toggles mutated
+   `settings` in place; Svelte 5 does not see nested mutation, so checked
+   states could lag. A `patchSettings()` helper now reassigns the touched
+   level, and `toggleDiagramType()` is the single path for the five toggles.
+
+Done: web unit 102 pass, lint, svelte-check 0 errors, types, build; preview +
+e2e ALL GREEN locally, including the four new pins above.
