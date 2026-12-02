@@ -56,21 +56,21 @@
       {#each items as item, i (i)}
         {#if item.separator}
           <Menu.Separator class="menu-sep my-1 border-t border-surface-200-800" />
+        {:else if item.heading}
+          <div class="menu-heading px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide opacity-60" role="presentation">{item.label}</div>
         {:else}
           <Menu.Item
             value={itemValue(item, i)}
             disabled={!!item.disabled}
             data-checked={!!item.checked}
             data-testid={item.testId || (item.id ? 'action-' + item.id : undefined)}
-            class={`menu-item gap-2 rounded-base px-2 py-1 text-left text-sm hover:preset-tonal data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 data-[highlighted]:preset-tonal ${item.checked ? 'active preset-tonal-primary' : ''}`}
+            class="menu-item gap-2 rounded-base px-2 py-1 text-left text-sm hover:preset-tonal data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 data-[highlighted]:preset-tonal"
           >
             {#if item.icon}
               <span class="menu-item-icon inline-flex items-center"><Icon name={item.icon} size={16} /></span>
             {/if}
             <span class="menu-item-label flex-1">{item.label}</span>
-            {#if item.checked}
-              <span class="menu-item-check">✓</span>
-            {/if}
+            <span class="menu-item-check" aria-hidden="true">{item.checked ? '✓' : ''}</span>
             {#if item.shortcut && item.shortcut.length}
               <span class="menu-item-shortcut ml-3 whitespace-nowrap text-xs opacity-70">{formatShortcut(item.shortcut)}</span>
             {/if}

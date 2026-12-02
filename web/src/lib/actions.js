@@ -30,9 +30,6 @@ const META = {
   'review.undo': { label: 'Undo', icon: 'undo' },
   'review.redo': { label: 'Redo', icon: 'redo' },
 
-  'debug.toggle': { label: 'Toggle debug', icon: 'bug' },
-  'debug.forceToggle': { label: 'Force debug', icon: 'bug' },
-
   'nav.back': { label: 'Back', icon: 'arrow-left' },
   'nav.forward': { label: 'Forward', icon: 'arrow-right' },
   'file.open': { label: 'Open', icon: 'folder-open' },

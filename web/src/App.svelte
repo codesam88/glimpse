@@ -35,11 +35,6 @@
   let settings = { autosave: true, autoReload: true, autosaveInterval: 2000, diagramTypes: { mermaid: true, plantuml: true, dot: true, wavedrom: true, nomnoml: true }, embedLinkedMarkdown: true, showHtmlComments: false, showObsidianComments: true, showCriticComments: true }  // sidebar
   let sidebarOpen = true
   let sidebarTab = 'outline'
-  // Debug-only toolbar controls. Enable by visiting any URL with ?debug=1
-  // (persisted to localStorage 'debug') or by setting localStorage.debug = 'true'.
-  let debugEnabled = false
-  let debugOpen = false
-  let debugMenuEl = null
   // keybindings
   let bindings = mergeBindings(getDefaults(), {})
   let outlineItems = []
@@ -1560,15 +1555,23 @@
     sidebarOpen = !sidebarOpen
     persist('sidebarOpen', sidebarOpen)
   }
-  function closeDebugMenu() {
-    if (debugMenuEl) debugMenuEl.open = false
-    debugOpen = false
-  }
   function persistSettings() {
     try { localStorage.setItem('settings', JSON.stringify(settings)) } catch {}
     persist('settings', settings)
     applySettingsSideEffects()
-  }  function applySettingsSideEffects() {
+  }
+  // Settings are a plain object; reassigning the touched level keeps the
+  // menu checked states in sync (nested mutation alone is not reactive).
+  function patchSettings(patch) {
+    settings = { ...settings, ...patch }
+    persistSettings()
+  }
+  function toggleDiagramType(type) {
+    const enabled = settings.diagramTypes[type] !== false
+    patchSettings({ diagramTypes: { ...settings.diagramTypes, [type]: !enabled } })
+    rerenderDiagrams()
+  }
+  function applySettingsSideEffects() {
     try { setIncludeEmbedMode(settings.embedLinkedMarkdown !== false) } catch (e) {}
     const dt = settings.diagramTypes || {}
     for (const k of ['mermaid','plantuml','dot','wavedrom','nomnoml']) {
@@ -1731,40 +1734,24 @@
     window.addEventListener('pointerdown', handlePointerDown, true)
     md = createMarkdown()
     mdLang = markdown()
+    // load settings
     try {
-      const params = new URLSearchParams(window.location.search)
-      if (params.get('debug') === '1') {
-        debugEnabled = true
-        try { localStorage.setItem('debug', 'true') } catch {}
-      } else {
-        const stored = localStorage.getItem('debug')
-        debugEnabled = stored === 'true' || stored === '1'
+      const raw = localStorage.getItem('settings')
+      if (raw) {
+        const p = JSON.parse(raw)
+        settings = {
+          autosave: p.autosave !== false,
+          autoReload: p.autoReload !== false,
+          autosaveInterval: Number(p.autosaveInterval) || 2000,
+          diagramTypes: { mermaid: true, plantuml: true, dot: true, wavedrom: true, nomnoml: true, ...(p.diagramTypes || {}) },
+          embedLinkedMarkdown: p.embedLinkedMarkdown !== false,
+          showHtmlComments: p.showHtmlComments === true,
+          showObsidianComments: p.showObsidianComments !== false,
+          showCriticComments: p.showCriticComments !== false,
+        }
+        applySettingsSideEffects()
       }
-      if (isTauri()) {
-        try {
-          const { invoke } = await import('@tauri-apps/api/core')
-          const dbg = await invoke('get_debug_flag')
-          if (dbg) { debugEnabled = true; try { localStorage.setItem('debug', 'true') } catch {} }
-        } catch (e) { /* ignore */ }
-      }
-      // load settings
-      try {
-        const raw = localStorage.getItem('settings')
-        if (raw) {
-          const p = JSON.parse(raw)
-          settings = {
-            autosave: p.autosave !== false,
-            autoReload: p.autoReload !== false,
-            autosaveInterval: Number(p.autosaveInterval) || 2000,
-            diagramTypes: { mermaid: true, plantuml: true, dot: true, wavedrom: true, nomnoml: true, ...(p.diagramTypes || {}) },
-            embedLinkedMarkdown: p.embedLinkedMarkdown !== false,
-            showHtmlComments: p.showHtmlComments === true,
-            showObsidianComments: p.showObsidianComments !== false,
-            showCriticComments: p.showCriticComments !== false,
-          }
-          applySettingsSideEffects()        }
-      } catch (e) {}
-    } catch (e) { debugEnabled = false }
+    } catch (e) {}
 
     // load keybinding overrides
     try {
@@ -1805,8 +1792,6 @@
       'review.strike': () => runReviewAction('strike'),
       'review.comment': () => runReviewAction('comment'),
       'review.insert': () => runReviewAction('insert'),
-      'debug.toggle': () => { if (debugEnabled) { debugEnabled = !debugEnabled; persist('debug', debugEnabled) } },
-      'debug.forceToggle': () => { debugEnabled = true; persist('debug', true); try { localStorage.setItem('debug', 'true') } catch {} },
       'file.save': saveFile,
       'file.open': () => { const inp = document.querySelector('.file-label input'); if (inp) inp.click() },
       'file.reload': reloadFile,
@@ -1963,9 +1948,6 @@
       e.preventDefault()
       saveFile()
     }
-    if (e.key === 'Escape' && debugOpen) {
-      closeDebugMenu()
-    }
     if (e.key === 'Escape' && reviewMode) {
       cancelReviewMode()
     }
@@ -1983,7 +1965,6 @@
     }
   }
   function onGlobalClick(e) {
-    if (debugOpen && debugMenuEl && !debugMenuEl.contains(e.target)) closeDebugMenu()
     if (reviewMode) {
       const t = e.target
       const inPreview = !!(t && typeof t.closest === 'function' && t.closest('.preview-scroll'))
@@ -2029,12 +2010,10 @@
       { id: 'file.reload', label: 'Reload', icon: 'refresh', shortcut: getAction('file.reload').shortcut, run: () => registryRunAction('file.reload') },
       { id: 'file.settings', label: 'Settings', icon: 'cog', shortcut: getAction('file.settings').shortcut, run: () => registryRunAction('file.settings') },
       ...(isTauri() ? [{ id: 'file.exit', label: 'Exit', icon: 'exit-to-app', shortcut: getAction('file.exit').shortcut, run: () => registryRunAction('file.exit') }] : []),
-      ...(debugEnabled ? [
-        { separator: true },
-        { label: 'Load fixture', icon: 'refresh', run: () => { loadFixture() } },
-        { label: 'Load review fixture', icon: 'refresh', run: () => { loadReviewFixture() } },
-
-      ] : []),
+      { separator: true },
+      { heading: true, label: 'Debug' },
+      { id: 'debug.loadFixture', label: 'Load fixture', icon: 'refresh', run: () => { loadFixture() } },
+      { id: 'debug.loadReviewFixture', label: 'Load review fixture', icon: 'refresh', run: () => { loadReviewFixture() } },
     ]}
   />
   <Menu
@@ -2045,13 +2024,13 @@
       { id: 'nav.forward', label: 'Forward', icon: 'arrow-right', shortcut: getAction('nav.forward').shortcut, disabled: navIndex >= navHistory.length - 1, run: () => registryRunAction('nav.forward') },
       { separator: true },
       { id: 'view.toggleSplit', label: `Split view${viewMode === 'split' ? ' (on)' : ''}`, icon: 'split', shortcut: getAction('view.toggleSplit').shortcut, run: () => registryRunAction('view.toggleSplit') },
-      { label: `Embed linked markdown: ${settings.embedLinkedMarkdown ? 'on' : 'off'}`, icon: 'split', checked: settings.embedLinkedMarkdown, run: () => { settings.embedLinkedMarkdown = !settings.embedLinkedMarkdown; persistSettings(); applySettingsSideEffects(); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
+      { label: `Embed linked markdown: ${settings.embedLinkedMarkdown ? 'on' : 'off'}`, icon: 'split', checked: settings.embedLinkedMarkdown, run: () => { patchSettings({ embedLinkedMarkdown: !settings.embedLinkedMarkdown }); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
       { separator: true },
-      { label: 'Mermaid', icon: 'chart-bar', checked: settings.diagramTypes.mermaid !== false, run: () => { settings.diagramTypes.mermaid = !(settings.diagramTypes.mermaid !== false); persistSettings(); rerenderDiagrams() } },
-      { label: 'PlantUML', icon: 'chart-bar', checked: settings.diagramTypes.plantuml !== false, run: () => { settings.diagramTypes.plantuml = !(settings.diagramTypes.plantuml !== false); persistSettings(); rerenderDiagrams() } },
-      { label: 'Graphviz/DOT', icon: 'chart-bar', checked: settings.diagramTypes.dot !== false, run: () => { settings.diagramTypes.dot = !(settings.diagramTypes.dot !== false); persistSettings(); rerenderDiagrams() } },
-      { label: 'WaveDrom', icon: 'chart-bar', checked: settings.diagramTypes.wavedrom !== false, run: () => { settings.diagramTypes.wavedrom = !(settings.diagramTypes.wavedrom !== false); persistSettings(); rerenderDiagrams() } },
-      { label: 'Nomnoml', icon: 'chart-bar', checked: settings.diagramTypes.nomnoml !== false, run: () => { settings.diagramTypes.nomnoml = !(settings.diagramTypes.nomnoml !== false); persistSettings(); rerenderDiagrams() } },
+      { id: 'view.diagram.mermaid', label: 'Mermaid', icon: 'chart-bar', checked: settings.diagramTypes.mermaid !== false, run: () => toggleDiagramType('mermaid') },
+      { id: 'view.diagram.plantuml', label: 'PlantUML', icon: 'chart-bar', checked: settings.diagramTypes.plantuml !== false, run: () => toggleDiagramType('plantuml') },
+      { id: 'view.diagram.dot', label: 'Graphviz/DOT', icon: 'chart-bar', checked: settings.diagramTypes.dot !== false, run: () => toggleDiagramType('dot') },
+      { id: 'view.diagram.wavedrom', label: 'WaveDrom', icon: 'chart-bar', checked: settings.diagramTypes.wavedrom !== false, run: () => toggleDiagramType('wavedrom') },
+      { id: 'view.diagram.nomnoml', label: 'Nomnoml', icon: 'chart-bar', checked: settings.diagramTypes.nomnoml !== false, run: () => toggleDiagramType('nomnoml') },
       { separator: true },
       ...PRESETS.map((p) => ({
         id: 'theme-preset-' + p,
@@ -2083,9 +2062,9 @@
       { id: 'review.acceptAll', label: 'Accept all', icon: 'plus', shortcut: getAction('review.acceptAll').shortcut, run: () => registryRunAction('review.acceptAll') },
       { id: 'review.rejectAll', label: 'Reject all', icon: 'format-strike', shortcut: getAction('review.rejectAll').shortcut, run: () => registryRunAction('review.rejectAll') },
       { separator: true },
-      { label: `Show CriticMarkup comments`, icon: 'comment', checked: settings.showCriticComments !== false, run: () => { settings.showCriticComments = !(settings.showCriticComments !== false); persistSettings(); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
-      { label: `Show Obsidian %% comments`, icon: 'comment', checked: settings.showObsidianComments !== false, run: () => { settings.showObsidianComments = !(settings.showObsidianComments !== false); persistSettings(); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
-      { label: `Show HTML comments`, icon: 'comment', checked: settings.showHtmlComments === true, run: () => { settings.showHtmlComments = !(settings.showHtmlComments === true); persistSettings(); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
+      { label: `Show CriticMarkup comments`, icon: 'comment', checked: settings.showCriticComments !== false, run: () => { patchSettings({ showCriticComments: !(settings.showCriticComments !== false) }); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
+      { label: `Show Obsidian %% comments`, icon: 'comment', checked: settings.showObsidianComments !== false, run: () => { patchSettings({ showObsidianComments: !(settings.showObsidianComments !== false) }); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
+      { label: `Show HTML comments`, icon: 'comment', checked: settings.showHtmlComments === true, run: () => { patchSettings({ showHtmlComments: !(settings.showHtmlComments === true) }); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
     ]}
   />
 

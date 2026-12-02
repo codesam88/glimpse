@@ -456,7 +456,7 @@ await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(200)
 await page.locator('[data-testid="menu-review"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
-const checkedCount = await page.evaluate(() => [...document.querySelectorAll('.menu-popover .menu-item')].filter((el) => el.classList.contains('active')).length)
+const checkedCount = await page.evaluate(() => [...document.querySelectorAll('.menu-popover [data-checked="true"]')].length)
 check('review menu checked state while mode engaged', checkedCount >= 1, `${checkedCount}`)
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
@@ -739,6 +739,93 @@ check(
   'appearance persists across reload (preset + dark mode)',
   persisted.theme === 'terminus' && persisted.mode === 'dark' && persisted.scheme === 'dark',
   JSON.stringify(persisted),
+)
+
+// Menu contract: selection is single-choice and signalled by the checkmark
+// only (a filled row for every checked item read as multi-select).
+await page.locator('[data-testid="menu-view"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+const presetStates = await page.evaluate(() =>
+  [...document.querySelectorAll('.menu-popover [data-testid^="action-theme-preset-"]')].map((el) => ({
+    id: el.getAttribute('data-testid'),
+    checked: el.getAttribute('data-checked') === 'true',
+    mark: (el.querySelector('.menu-item-check')?.textContent || '').trim(),
+    filled: el.className.includes('preset-tonal-primary'),
+  })))
+await page.keyboard.press('Escape')
+await page.waitForTimeout(150)
+check(
+  'exactly one theme preset is selected',
+  presetStates.filter((s) => s.checked).length === 1,
+  JSON.stringify(presetStates),
+)
+check(
+  'checked items use the checkmark, not a filled row',
+  presetStates.every((s) => !s.filled) &&
+    presetStates.filter((s) => s.checked).every((s) => s.mark === '✓') &&
+    presetStates.filter((s) => !s.checked).every((s) => s.mark === ''),
+  JSON.stringify(presetStates),
+)
+
+// File > Debug: the bundled fixtures are reachable without a debug flag.
+await page.locator('[data-testid="menu-file"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+const debugHeading = ((await page.locator('.menu-popover .menu-heading').first().textContent()) || '').trim()
+check('File menu has a Debug section', debugHeading === 'Debug', debugHeading)
+await page.locator('[data-testid="action-debug.loadFixture"]').click()
+await page.waitForFunction(
+  () => document.querySelector('#rendered h1')?.textContent?.includes('Glimpse fixture'),
+  undefined,
+  { timeout: 15000 },
+)
+await page.waitForFunction(
+  () => document.querySelectorAll('#rendered svg').length > 0,
+  undefined,
+  { timeout: 20000 },
+)
+const debugFixture = await page.evaluate(() => ({
+  heading: document.querySelector('#rendered h1')?.textContent?.trim(),
+  svgs: document.querySelectorAll('#rendered svg').length,
+}))
+check(
+  'Debug > Load fixture renders the bundled fixture',
+  /Glimpse fixture/.test(debugFixture.heading || '') && debugFixture.svgs > 0,
+  JSON.stringify(debugFixture),
+)
+
+// One disabled diagram type must not abort the whole render pass: its
+// placeholder shows the verbatim source while every other type still renders.
+const diagramTypeState = () =>
+  page.evaluate(() => {
+    const phs = [...document.querySelectorAll('#rendered .diagram-placeholder')]
+    const ofType = (t) => phs.filter((p) => p.dataset.diagram === t)
+    const mermaid = ofType('mermaid')
+    const plantuml = ofType('plantuml')
+    return {
+      mermaid: mermaid.length,
+      mermaidSvg: mermaid.filter((p) => p.querySelector('svg')).length,
+      plantuml: plantuml.length,
+      plantumlSvg: plantuml.filter((p) => p.querySelector('svg')).length,
+      plantumlDisabled: plantuml.filter((p) => /disabled in settings/.test(p.textContent || '')).length,
+    }
+  })
+await chooseViewItem('action-view.diagram.plantuml')
+await page.waitForTimeout(1200)
+const disabledSnap = await diagramTypeState()
+check(
+  'disabling PlantUML does not stop the other diagrams',
+  disabledSnap.mermaid > 0 && disabledSnap.mermaidSvg === disabledSnap.mermaid &&
+    disabledSnap.plantuml > 0 && disabledSnap.plantumlSvg === 0 &&
+    disabledSnap.plantumlDisabled === disabledSnap.plantuml,
+  JSON.stringify(disabledSnap),
+)
+await chooseViewItem('action-view.diagram.plantuml')
+await page.waitForTimeout(1200)
+const reenabledSnap = await diagramTypeState()
+check(
+  're-enabling PlantUML renders it again',
+  reenabledSnap.plantuml > 0 && reenabledSnap.plantumlSvg === reenabledSnap.plantuml,
+  JSON.stringify(reenabledSnap),
 )
 
 const pageErrs = pageErrors.length

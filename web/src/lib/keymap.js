@@ -27,8 +27,6 @@ export const DEFAULT_BINDINGS = {
   'review.highlight': ['Ctrl+h'],
   'review.comment': ['Ctrl+n'],
   'review.strike': ['Ctrl+d'],
-  'debug.toggle': ['Alt+Shift+d'],
-  'debug.forceToggle': ['Ctrl+Alt+d'],
   'file.save': ['Ctrl+s'],
   'file.open': ['Ctrl+o'],
   'file.reload': ['Ctrl+r', 'F5'],
