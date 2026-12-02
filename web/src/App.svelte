@@ -2447,13 +2447,11 @@
   .menubar :global(.menu-trigger:hover) { background: rgba(128,128,128,0.15); }
   .toolbar { display: flex; gap: 0.35rem; align-items: center; flex-wrap: nowrap; min-width: 0; }
   .app-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 1rem 1rem; overflow: auto; }
-  .toolbar button, .toolbar .file-label, .toolbar .theme-picker { height: 32px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 0.85rem; line-height: 1; box-sizing: border-box; }
+  .toolbar button { height: 32px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 0.85rem; line-height: 1; box-sizing: border-box; }
   .toolbar button:hover { filter: brightness(0.97); }
   .toolbar button.active { outline: 2px solid var(--color-primary-500); }
   .toolbar button :global(svg) { display: block; }
   .toolbar button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .toolbar select option { background: var(--app-toolbar-bg); color: var(--app-fg); }
-  .toolbar-group { display: inline-flex; gap: 0.25rem; align-items: center; flex-shrink: 0; }
   .toolbar-spacer { flex: 1 1 auto; min-width: 0.5rem; }
   .toolbar-end { display: inline-flex; gap: 0.4rem; align-items: center; flex-shrink: 0; }
   .mode-badge { display: inline-flex; align-items: center; gap: 0.4rem; }
@@ -2476,7 +2474,6 @@
   .zoom-stepper button { border: none; border-radius: 0; height: 32px; padding: 0 0.6rem; background: var(--app-bg); color: var(--app-fg); }
   .zoom-stepper button + button { border-left: 1px solid var(--app-border); }
   .zoom-stepper .zoom-pct { min-width: 3.2rem; font-size: 0.85rem; cursor: pointer; }
-  .zoom { color: var(--app-fg); font-size: 0.85rem; height: 32px; display: inline-flex; align-items: center; }
 
   .file-label input { display: none; }
   .status { color: var(--app-fg); opacity: 0.7; }
@@ -2491,7 +2488,6 @@
   :global(.include-path) { opacity: 0.8; }
   :global(.include-open) { border: 0; border-radius: var(--radius-base); background: var(--color-surface-200-800); color: var(--color-surface-950-50); cursor: pointer; padding: 0.1rem 0.4rem; font-size: 0.7rem; }
   :global(.heading-flash) { background: rgba(255, 235, 59, 0.45); transition: background 1.2s ease; }
-  .toolbar button span.active { font-weight: 700; text-decoration: underline; }
   .pane { overflow: hidden; min-width: 0; min-height: 0; }
   .editor-pane { height: 100%; min-height: 0; display: flex; flex-direction: column; }
   .preview-pane { height: 100%; min-height: 0; display: flex; flex-direction: row; }
@@ -2517,7 +2513,6 @@
   .context-menu-backdrop { position: fixed; inset: 0; z-index: 900; }
   .context-menu { position: fixed; z-index: 901; display: flex; flex-direction: column; gap: 0.25rem; min-width: 120px; padding: 0.4rem; border: 1px solid var(--app-border); border-radius: 6px; background: var(--app-toolbar-bg); box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
   .context-menu button { justify-content: flex-start; }
-  .settings-btn { width: 32px; padding: 0; font-size: 1rem; }
   .comment-meta { font-size: 0.7rem; opacity: 0.7; }
   .divider { background: var(--app-border); cursor: col-resize; }
   .rendered { line-height: 1.6; color: var(--md-fg); background: var(--md-bg); }
@@ -2537,12 +2532,10 @@
   .rendered :global(.diagram-error) { color: #b00020; border: 1px solid #b00020; padding: 0.5rem; border-radius: 4px; }
   .rendered :global(.ditaa-banner) { background: #fff3cd; color: #664d03; border: 1px solid #ffecb5; padding: 0.5rem; border-radius: 4px; margin-top: 0.5rem; }
   .path { font-size: 0.8rem; color: var(--app-fg); opacity: 0.7; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .zoom { font-size: 0.85rem; }
   /* CodeMirror fill */
   .editor-pane :global(.codemirror-wrapper) { height: 100%; min-height: 0; display: flex; flex-direction: column; }
   .editor-pane :global(.cm-editor) { height: 100%; min-height: 0; flex: 1 1 auto; }
   .editor-pane :global(.cm-scroller) { overflow: auto; height: 100%; min-height: 0; flex: 1 1 auto; }
-  .toolbar .group { display: inline-flex; gap: 0.25rem; }
   .rendered :global(.obsidian-comment) { color: #6b6b6b; font-style: italic; background: rgba(128,128,128,0.15); border-radius: 3px; padding: 0 0.2em; }
   .rendered :global(.obsidian-comment-block) { display: block; margin: 0.5em 0; padding: 0.5em; border-left: 3px solid #999; background: rgba(128,128,128,0.1); }
 </style>

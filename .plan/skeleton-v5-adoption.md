@@ -107,7 +107,11 @@ Phase 2 next: dialogs. Status 2026-12-02: Phase 3 DONE (sidebar Tabs
 with manual activation + native tab roles, preset classes for icon
 buttons/comment cards/inputs/banners/mode-badge; testIds + class hooks
 kept; old-theme vars untouched for Phase 4; new ArrowRight/Enter tab
-pin mutation-checked; full suite green). Phase 4 next: deletion.
+pin mutation-checked; full suite green). Phase 4 next: deletion. Status 2026-12-02: Phase 4a DONE (dead-CSS
+sweep with two-source proof per rule; TEMP guard resolved as permanent
+scoped rules — installed Skeleton has no prose preset, only class
+utilities; heading pin + mutation check hold it). Remaining for 4b:
+themes.js removal, preset switcher, mermaid derivation, :root cleanup.
 
 Rejected alternatives: shadcn-svelte vendored subset (theming would still
 be ours — contradicts the purpose); Skeleton v3 line (no Menu/Dialog);

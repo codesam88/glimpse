@@ -78,8 +78,8 @@ check(
   `data-theme=${htmlTheme} (default must be cerberus)`,
 )
 
-// Phase 0: preflight must not flatten reading-view typography (TEMP guard
-// in app.css until Skeleton preset typography lands in Phase 3).
+// Phase 4a: preflight must not flatten reading-view typography (permanent
+// scoped UA rules in app.css — Skeleton v5 has no prose preset).
 const h1Style = await page.locator('#rendered h1').first().evaluate((el) => {
   const cs = getComputedStyle(el)
   return { size: cs.fontSize, weight: cs.fontWeight }

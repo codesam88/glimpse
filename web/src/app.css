@@ -14,13 +14,10 @@
 @source "../index.html";
 @source not "../public";
 
-/* TEMPORARY (Phase 0): preserve pre-Tailwind UA content typography for
-   rendered markdown until Skeleton preset typography lands in Phase 3.
-   Tailwind preflight flattens all of this and app.css never defined it,
-   so without this block headings/lists in the reading view collapse to
-   body text. Unlayered author CSS beats preflight's @layer base — no
-   !important needed. Scoped to #rendered only; app chrome is out of
-   scope (replaced phase by phase). DELETE in Phase 3. */
+/* Rendered-markdown typography: Tailwind preflight flattens UA content styles;
+   Skeleton v5 has no prose preset (its typography utilities are class-based
+   and the markdown renderer is out of scope), so restore the UA contract for
+   #rendered only. Unlayered author CSS beats preflight's @layer base. */
 #rendered h1 { font-size: 2em; font-weight: 700; margin: 0.67em 0; }
 #rendered h2 { font-size: 1.5em; font-weight: 700; margin: 0.83em 0; }
 #rendered h3 { font-size: 1.17em; font-weight: 700; margin: 1em 0; }
@@ -93,8 +90,7 @@ a { color: var(--link-color); }
   border-radius: 6px;
 }
 .rendered del:has(> img) img { opacity: 0.55; }
-.rendered .critic.comment,
-.rendered .critic.comment-over {
+.rendered .critic.comment {
   background: #e7f1ff;
   color: #084298;
   font-style: italic;
@@ -102,27 +98,23 @@ a { color: var(--link-color); }
   border-radius: 3px;
   border: 1px dashed #9ec5fe;
 }
-.rendered ins.break,
-.rendered del.break { font-weight: 600; }
+.rendered ins.break { font-weight: 600; }
 
 html.dark .rendered ins { background: #1f3b2d; color: #9be9a8; }
 html.dark .rendered del { background: #3b1f24; color: #f5a3a8; }
 html.dark .rendered mark { background: #3b3317; color: #ffe08a; }
-html.dark .rendered .critic.comment,
-html.dark .rendered .critic.comment-over { background: #1f2a3b; color: #9ec5fe; border-color: #3b5a8a; }
+html.dark .rendered .critic.comment { background: #1f2a3b; color: #9ec5fe; border-color: #3b5a8a; }
 
 @media print {
   .rendered ins,
   .rendered del,
   .rendered mark,
-  .rendered .critic.comment,
-  .rendered .critic.comment-over {
+  .rendered .critic.comment {
     color: #000 !important;
     background: transparent !important;
   }
   .rendered ins { text-decoration: underline; }
   .rendered del { text-decoration: line-through; }
   .rendered mark { font-weight: bold; border-bottom: 1px solid #000; }
-  .rendered .critic.comment,
-  .rendered .critic.comment-over { font-style: italic; border: 1px solid #000; }
+  .rendered .critic.comment { font-style: italic; border: 1px solid #000; }
 }
