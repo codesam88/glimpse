@@ -7,6 +7,14 @@ All notable changes to Glimpse. Format based on
 
 ### Fixed
 
+- **Diagram rendering stopped after a disabled type** — the render loop
+  returned instead of skipping when a diagram type was disabled, so one
+  unchecked type (persisted from earlier sessions) left every later
+  placeholder unrendered. Disabled types now show their source while all
+  other diagrams render normally.
+- **Menu checkmarks read as multi-select** — checked menu rows are no longer
+  painted with a filled highlight; selection is signalled by the checkmark
+  alone, so the theme preset list stays visibly single-choice.
 - **Comments are sidebar-only** — critic comments (`{>> <<}`) no longer render
   their text inline; they appear as a marker chip (like HTML comments) and
   their text lives in the comments sidebar, with nested replies threaded under
@@ -59,6 +67,11 @@ All notable changes to Glimpse. Format based on
 
 ### Added
 
+- **File → Debug menu** — `Load fixture` and `Load review fixture` moved from
+  the retired `<details>` menu into the File menu. The section appears when
+  the app is started with `--debug` (or `?debug=1`, or `localStorage.debug`),
+  so the bundled diagram/markdown examples are reachable from the desktop
+  app.
 - **Comment dialog** — adding a comment or reply now opens a dialog with
   author (auto-filled and persisted) and text, OK/Cancel; Enter submits,
   Shift+Enter inserts a newline, Escape/backdrop cancels.
