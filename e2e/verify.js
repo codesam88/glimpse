@@ -96,11 +96,27 @@ check(
 )
 
 // Menu popover visibility / hit-testing / Escape close.
+// Zag moves focus into the menu content once the popover is placed. A key
+// sent before that lands on whatever was focused before (usually the
+// previous trigger), which opens *that* menu instead — a real 60ms race on
+// CI that surfaced as a phantom highlight index. Wait for the content to own
+// focus, as any keyboard user does.
+const waitPopoverFocus = (timeout = 5000) =>
+  page.waitForFunction(
+    () => {
+      const pops = [...document.querySelectorAll('.menu-popover')]
+      return pops.length === 1 && pops[0].contains(document.activeElement)
+    },
+    undefined,
+    { timeout },
+  ).then(() => true).catch(() => false)
+
 const menuTriggers = await page.locator('[data-testid^="menu-"]').all()
 for (const trig of menuTriggers) {
   const tid = await trig.getAttribute('data-testid')
   await trig.click()
   await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+  const focused = await waitPopoverFocus()
   const pop = page.locator('.menu-popover').first()
   const box = await pop.boundingBox()
   const vp = page.viewportSize()
@@ -114,11 +130,11 @@ for (const trig of menuTriggers) {
         return !!el && !!el.closest('.menu-popover')
       }, { x: ibox.x + ibox.width / 2, y: ibox.y + ibox.height / 2 })
     : false
-  check(`menu popover visible & in viewport (${tid})`, inViewport && hitInside, `inViewport=${inViewport} hit=${hitInside}`)
+  check(`menu popover visible & in viewport (${tid})`, inViewport && hitInside, `inViewport=${inViewport} hit=${hitInside} focus=${focused}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
   const stillOpen = await page.locator('.menu-popover').isVisible().catch(() => false)
-  check(`menu closes on Escape (${tid})`, !stillOpen, stillOpen ? 'still open' : '')
+  check(`menu closes on Escape (${tid})`, !stillOpen, stillOpen ? 'still open' : `focus=${focused}`)
 }
 
 // Every menu observation goes through this: labels, disabled flags,
@@ -145,15 +161,13 @@ const popoverCountSettles = (predicate) =>
     .then(() => true).catch(() => false)
 
 // Only one popover visible at a time: opening a second closes the first,
-// leaving exactly the View menu mounted.
+// leaving exactly the View menu mounted and focused.
 const allTrigs = await page.locator('[data-testid^="menu-"]').all()
 if (allTrigs.length >= 2) {
   await allTrigs[0].click()
   await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
   await allTrigs[1].click()
-  const single = await popoverCountSettles(
-    () => document.querySelectorAll('.menu-popover').length === 1,
-  )
+  const single = await waitPopoverFocus()
   const afterSecond = await menuState()
   check(
     'only one menu popover visible at a time',
@@ -173,8 +187,10 @@ if (allTrigs.length >= 2) {
 await page.mouse.move(0, 0)
 await page.locator('[data-testid="menu-file"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+const fileFocus = await waitPopoverFocus()
 const menu0 = await menuState()
-const measuringFileMenu = menu0.length === 1 && menu0[0].labels[0] === 'Open' && menu0[0].focused
+const measuringFileMenu =
+  fileFocus && menu0.length === 1 && menu0[0].labels[0] === 'Open' && menu0[0].focused
 check('ArrowDown test measures the focused File menu', measuringFileMenu, JSON.stringify(menu0))
 const firstEnabled = menu0[0] ? menu0[0].disabled.indexOf(false) : -1
 await page.keyboard.press('ArrowDown')
