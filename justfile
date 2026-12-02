@@ -48,22 +48,8 @@ web-e2e:
 	npm --prefix web run build
 	npm --prefix e2e ci
 	npx --prefix e2e playwright install chromium
-	export PATH="$PWD/web/node_modules/.bin:$PATH"
-	# Same binary the "preview" npm script runs, launched in web/ so it
-	# serves web/dist. exec keeps $! as the server itself: teardown is
-	# one exact kill (no pkill patterns).
-	(cd web && exec vite preview --port 4173 --host 127.0.0.1) &
-	PREVIEW_PID=$!
-	trap 'kill "$PREVIEW_PID" 2>/dev/null || true' EXIT INT TERM
-	for _ in $(seq 1 60); do
-		if curl -sf http://127.0.0.1:4173/ >/dev/null; then
-			echo "preview ready"
-			break
-		fi
-		sleep 1
-	done
-	if ! curl -sf http://127.0.0.1:4173/ >/dev/null; then
-		echo "preview did not start" >&2
-		exit 1
-	fi
+	node --test e2e/harness.test.mjs
+	# The harness owns the preview server: free port, readiness poll,
+	# process-group teardown, and a port sweep for orphaned listeners.
+	# E2E_BROWSER=webkit selects a different engine.
 	npm --prefix e2e test
