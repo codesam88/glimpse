@@ -280,14 +280,19 @@ export function getTheme(id) {
 
 export function currentThemeId() {
   if (typeof document === 'undefined') return DEFAULT_THEME
-  return document.documentElement.getAttribute('data-theme') || DEFAULT_THEME
+  return document.documentElement.getAttribute('data-app-theme') || DEFAULT_THEME
 }
 
 export function applyTheme(id) {
   const theme = getTheme(id)
   if (typeof document === 'undefined') return theme
   const root = document.documentElement
-  root.setAttribute('data-theme', theme.id)
+  // `data-theme` is reserved for the Skeleton preset (set in index.html).
+  // The legacy theme id moves to its own attribute so mermaid config and the
+  // diagram cache keep following the active theme; `data-mode` drives the
+  // Skeleton dark variant and is the hook the UI's dark toggle flips.
+  root.setAttribute('data-app-theme', theme.id)
+  root.setAttribute('data-mode', theme.dark ? 'dark' : 'light')
   root.classList.toggle('dark', !!theme.dark)
   root.style.colorScheme = theme.dark ? 'dark' : 'light'
   for (const [k, v] of Object.entries(theme.vars)) {

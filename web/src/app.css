@@ -1,3 +1,40 @@
+@import 'tailwindcss';
+@import '@skeletonlabs/skeleton';
+@import '@skeletonlabs/skeleton-svelte';
+/* Register presets (exactly three) */
+@import '@skeletonlabs/skeleton/themes/cerberus';
+@import '@skeletonlabs/skeleton/themes/rosepine';
+@import '@skeletonlabs/skeleton/themes/terminus';
+
+@custom-variant dark (&:where([data-mode=dark], [data-mode=dark] *));
+
+/* Scope Tailwind's source detection to real source only; fixtures under
+   web/public and other stray files must not leak into the bundle. */
+@source "./";
+@source "../index.html";
+@source not "../public";
+
+/* TEMPORARY (Phase 0): preserve pre-Tailwind UA content typography for
+   rendered markdown until Skeleton preset typography lands in Phase 3.
+   Tailwind preflight flattens all of this and app.css never defined it,
+   so without this block headings/lists in the reading view collapse to
+   body text. Unlayered author CSS beats preflight's @layer base — no
+   !important needed. Scoped to #rendered only; app chrome is out of
+   scope (replaced phase by phase). DELETE in Phase 3. */
+#rendered h1 { font-size: 2em; font-weight: 700; margin: 0.67em 0; }
+#rendered h2 { font-size: 1.5em; font-weight: 700; margin: 0.83em 0; }
+#rendered h3 { font-size: 1.17em; font-weight: 700; margin: 1em 0; }
+#rendered h4 { font-size: 1em; font-weight: 700; margin: 1.33em 0; }
+#rendered h5 { font-size: 0.83em; font-weight: 700; margin: 1.67em 0; }
+#rendered h6 { font-size: 0.67em; font-weight: 700; margin: 2.33em 0; }
+#rendered p { margin: 1em 0; }
+#rendered ul { list-style: disc; padding-left: 40px; margin: 1em 0; }
+#rendered ol { list-style: decimal; padding-left: 40px; margin: 1em 0; }
+#rendered blockquote { margin: 1em 40px; }
+#rendered pre { margin: 1em 0; }
+#rendered hr { margin: 0.5em auto; border-style: inset; border-width: 1px; }
+#rendered table { border-collapse: separate; border-spacing: 2px; }
+
 :root {
   --app-bg: #ffffff;
   --app-fg: #1f2328;
