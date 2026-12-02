@@ -4,16 +4,23 @@
 //
 // Checks: page loads, diagrams render, sidebar/toolbar sane, zero page
 // errors, zero cross-origin network requests. Exit code 0 = pass.
-import { chromium } from 'playwright'
+import { chromium, firefox, webkit } from 'playwright'
 
 const url = process.argv[2] || 'http://127.0.0.1:4173/'
+const browserName = process.env.E2E_BROWSER || 'chromium'
+const browsers = { chromium, firefox, webkit }
+if (!browsers[browserName]) {
+  console.error(`unknown E2E_BROWSER=${browserName} (expected chromium, firefox, or webkit)`)
+  process.exit(1)
+}
 const results = []
 const check = (name, ok, detail = '') => {
   results.push({ name, ok, detail })
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`)
 }
 
-const browser = await chromium.launch({ headless: true })
+console.log(`[e2e] engine=${browserName} url=${url}`)
+const browser = await browsers[browserName].launch({ headless: true })
 const page = await browser.newPage()
 const pageErrors = []
 const external = []
@@ -315,6 +322,35 @@ const incRes = await page.evaluate(() => {
   return { ok: true }
 })
 check('include ordering mid-paragraph renders in source order', incRes.ok, incRes.reason || '')
+
+// Diagrams inside transcluded markdown and .mmd files: include content is
+// injected after the first render pass, so it needs its own render pass.
+const includeDiagramPath = fileURLToPath(new URL('../web/public/include-diagrams.md', import.meta.url))
+await page.locator('input[type=file]').setInputFiles(includeDiagramPath)
+await page.waitForSelector('.include-root', { timeout: 15000 })
+await page
+  .waitForFunction(() => document.querySelectorAll('#rendered .include-root svg').length >= 2, undefined, {
+    timeout: 15000,
+  })
+  .catch(() => {})
+const includeDiagrams = await page.evaluate(() => {
+  const roots = [...document.querySelectorAll('#rendered .include-root')]
+  const placeholders = [...document.querySelectorAll('#rendered .include-root .diagram-placeholder')]
+  return {
+    roots: roots.length,
+    placeholders: placeholders.length,
+    svgs: document.querySelectorAll('#rendered .include-root svg').length,
+    unrendered: placeholders.filter((p) => !p.querySelector('svg')).length,
+  }
+})
+check(
+  'diagrams inside transcluded markdown and .mmd render',
+  includeDiagrams.roots >= 2 &&
+    includeDiagrams.placeholders >= 2 &&
+    includeDiagrams.svgs >= 2 &&
+    includeDiagrams.unrendered === 0,
+  JSON.stringify(includeDiagrams),
+)
 
 // Review UI workflow: unified action routing.
 const { writeFileSync: _ws, mkdtempSync, rmSync } = await import('node:fs')
@@ -833,34 +869,124 @@ check(
 // placeholder shows the verbatim source while every other type still renders.
 const diagramTypeState = () =>
   page.evaluate(() => {
-    const phs = [...document.querySelectorAll('#rendered .diagram-placeholder')]
-    const ofType = (t) => phs.filter((p) => p.dataset.diagram === t)
-    const mermaid = ofType('mermaid')
-    const plantuml = ofType('plantuml')
-    return {
-      mermaid: mermaid.length,
-      mermaidSvg: mermaid.filter((p) => p.querySelector('svg')).length,
-      plantuml: plantuml.length,
-      plantumlSvg: plantuml.filter((p) => p.querySelector('svg')).length,
-      plantumlDisabled: plantuml.filter((p) => /disabled in settings/.test(p.textContent || '')).length,
+    const state = {}
+    for (const ph of document.querySelectorAll('#rendered .diagram-placeholder')) {
+      const type = ph.dataset.diagram || '?'
+      state[type] ||= { total: 0, svg: 0, disabled: 0 }
+      state[type].total++
+      if (ph.querySelector('svg')) state[type].svg++
+      if (/disabled in settings/.test(ph.textContent || '')) state[type].disabled++
     }
+    return state
   })
+
+// Every enabled placeholder must have produced an SVG with real layout size.
+const layoutSnap = await page.evaluate(() => {
+  const phs = [...document.querySelectorAll('#rendered .diagram-placeholder')]
+  const svgs = phs.flatMap((p) => [...p.querySelectorAll('svg')])
+  const bad = svgs.filter((svg) => {
+    const rect = svg.getBoundingClientRect()
+    return rect.width < 1 || rect.height < 1
+  })
+  const unrendered = phs.filter(
+    (p) =>
+      p.dataset.diagram !== 'ditaa' &&
+      !p.querySelector('svg') &&
+      !p.querySelector('.diagram-error') &&
+      !/disabled in settings/.test(p.textContent || ''),
+  )
+  return { placeholders: phs.length, svgs: svgs.length, badSize: bad.length, unrendered: unrendered.length }
+})
+check(
+  'every enabled diagram placeholder rendered with nonzero size',
+  layoutSnap.svgs > 0 && layoutSnap.badSize === 0 && layoutSnap.unrendered === 0,
+  JSON.stringify(layoutSnap),
+)
+
+// The reported flow: disable Mermaid, then enable it again.
+await chooseViewItem('action-view.diagram.mermaid')
+await page.waitForTimeout(1500)
+const mermaidDisabledSnap = await diagramTypeState()
+const othersWhileMermaidOff = ['plantuml', 'dot', 'wavedrom', 'nomnoml'].every(
+  (type) => !mermaidDisabledSnap[type] || mermaidDisabledSnap[type].svg === mermaidDisabledSnap[type].total,
+)
+check(
+  'disabling Mermaid does not stop the other diagrams',
+  mermaidDisabledSnap.mermaid?.total > 0 &&
+    mermaidDisabledSnap.mermaid.svg === 0 &&
+    mermaidDisabledSnap.mermaid.disabled === mermaidDisabledSnap.mermaid.total &&
+    othersWhileMermaidOff,
+  JSON.stringify(mermaidDisabledSnap),
+)
+await chooseViewItem('action-view.diagram.mermaid')
+await page.waitForTimeout(1800)
+const mermaidEnabledSnap = await diagramTypeState()
+check(
+  're-enabling Mermaid renders it again',
+  mermaidEnabledSnap.mermaid?.total > 0 &&
+    mermaidEnabledSnap.mermaid.svg === mermaidEnabledSnap.mermaid.total &&
+    mermaidEnabledSnap.mermaid.disabled === 0,
+  JSON.stringify(mermaidEnabledSnap),
+)
+
+// A persisted disabled type is applied before the first render: its source
+// shows, every other type still renders on startup.
+await page.evaluate(() => {
+  const raw = localStorage.getItem('settings')
+  const settings = raw ? JSON.parse(raw) : {}
+  settings.diagramTypes = { ...(settings.diagramTypes || {}), mermaid: false }
+  localStorage.setItem('settings', JSON.stringify(settings))
+})
+await page.goto(debugUrl, { waitUntil: 'networkidle' })
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page
+  .waitForFunction(
+    () => {
+      const phs = [...document.querySelectorAll('#rendered .diagram-placeholder')]
+      const mermaid = phs.filter((p) => p.dataset.diagram === 'mermaid')
+      const plantuml = phs.filter((p) => p.dataset.diagram === 'plantuml')
+      return (
+        mermaid.length > 0 &&
+        mermaid.every((p) => /disabled in settings/.test(p.textContent || '')) &&
+        plantuml.length > 0 &&
+        plantuml.every((p) => p.querySelector('svg'))
+      )
+    },
+    undefined,
+    { timeout: 30000 },
+  )
+  .catch(() => {})
+const persistedSnap = await diagramTypeState()
+check(
+  'persisted disabled Mermaid shows source while the others render',
+  persistedSnap.mermaid?.svg === 0 &&
+    persistedSnap.mermaid.disabled === persistedSnap.mermaid.total &&
+    persistedSnap.plantuml?.svg === persistedSnap.plantuml.total &&
+    persistedSnap.dot?.svg === persistedSnap.dot.total,
+  JSON.stringify(persistedSnap),
+)
+
+await chooseViewItem('action-view.diagram.mermaid')
+await page.waitForTimeout(1800)
 await chooseViewItem('action-view.diagram.plantuml')
-await page.waitForTimeout(1200)
+await page.waitForTimeout(1500)
 const disabledSnap = await diagramTypeState()
 check(
   'disabling PlantUML does not stop the other diagrams',
-  disabledSnap.mermaid > 0 && disabledSnap.mermaidSvg === disabledSnap.mermaid &&
-    disabledSnap.plantuml > 0 && disabledSnap.plantumlSvg === 0 &&
-    disabledSnap.plantumlDisabled === disabledSnap.plantuml,
+  disabledSnap.plantuml?.total > 0 &&
+    disabledSnap.plantuml.svg === 0 &&
+    disabledSnap.plantuml.disabled === disabledSnap.plantuml.total &&
+    ['mermaid', 'dot', 'wavedrom', 'nomnoml'].every(
+      (type) => !disabledSnap[type] || disabledSnap[type].svg === disabledSnap[type].total,
+    ),
   JSON.stringify(disabledSnap),
 )
 await chooseViewItem('action-view.diagram.plantuml')
-await page.waitForTimeout(1200)
+await page.waitForTimeout(1500)
 const reenabledSnap = await diagramTypeState()
 check(
   're-enabling PlantUML renders it again',
-  reenabledSnap.plantuml > 0 && reenabledSnap.plantumlSvg === reenabledSnap.plantuml,
+  reenabledSnap.plantuml?.total > 0 && reenabledSnap.plantuml.svg === reenabledSnap.plantuml.total,
   JSON.stringify(reenabledSnap),
 )
 

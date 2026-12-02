@@ -155,6 +155,9 @@
       await renderDiagrams(root)
       const included = await fillIncludes(root, 0, new Set(), baseDir)
       currentIncludedPaths = included
+      // Included markdown/.mmd is injected after the first pass; render the
+      // placeholders it introduced (already-rendered ones are skipped).
+      await renderDiagrams(root)
       await watchIncluded()
     }
     refreshSidebar()

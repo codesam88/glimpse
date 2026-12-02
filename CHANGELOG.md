@@ -7,6 +7,10 @@ All notable changes to Glimpse. Format based on
 
 ### Fixed
 
+- **Diagrams in transcluded content** — markdown and `.mmd` includes are
+  injected after the first render pass, so their diagram placeholders were
+  never processed and stayed blank. A second pass renders included diagrams;
+  already-rendered placeholders are skipped.
 - **Diagram rendering stopped after a disabled type** — the render loop
   returned instead of skipping when a diagram type was disabled, so one
   unchecked type (persisted from earlier sessions) left every later

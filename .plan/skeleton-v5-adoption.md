@@ -209,3 +209,27 @@ so the user's desktop remains the final verification.
 
 Done: web unit 102 pass, lint, svelte-check 0 errors, types, build; preview +
 e2e ALL GREEN locally, including the four new pins above.
+
+## 8. Diagram follow-up: transclusion + test harness (2026-12-02)
+
+Red/green cycle for the remaining "diagrams not showing" report:
+
+- **Bug found by test:** `loadText` ran `renderDiagrams` before
+  `fillIncludes` injected included markdown/`.mmd`, so diagram placeholders
+  introduced by transclusion never rendered. A fixture pair
+  (`include-diagrams.md` + `diagram-child.md` + `flow.mmd`) failed with
+  `svgs: 0, unrendered: 2`; after adding a second render pass it reports
+  `svgs: 2, unrendered: 0`.
+- **Harness:** `e2e/harness.mjs` now owns preview start, readiness, test
+  execution, process-group teardown and a post-run port sweep.
+  `npm --prefix e2e test` is the single entry point locally and in CI; the
+  old ad-hoc `vite preview` invocations (15 strays found) are gone.
+  `harness.test.mjs` pins free-port selection and straggler cleanup.
+- **Cross-engine:** `verify.js` honours `E2E_BROWSER`; CI runs Chromium and
+  WebKit so Tauri's engine family is exercised in the browser suite.
+- **Matrix pins:** all enabled placeholders render with nonzero SVG size;
+  Mermaid/PlantUML disable-enable cycles keep other types rendered; a
+  persisted disabled type shows source while the rest render at startup.
+
+Open: if the desktop report is not the transclusion path, the WebKit run
+and a desktop console/screenshot are the next discriminators.
