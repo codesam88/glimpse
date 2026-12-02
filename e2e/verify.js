@@ -292,7 +292,7 @@ await page.locator('[data-testid="action-review.insert"]').click()
 await page.waitForTimeout(200)
 await page.locator('#rendered p').first().click()
 await page.waitForTimeout(300)
-const insertDialogVisible = await page.locator('.diagram-modal-backdrop').isVisible().catch(() => false)
+const insertDialogVisible = await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)
 check('insert mode opens dialog', insertDialogVisible, '')
 const ta = page.locator('.comment-text-input').first()
 await ta.fill('new idea')
@@ -307,9 +307,31 @@ await page.waitForTimeout(200)
 await page.locator('#rendered p').first().click()
 await page.waitForTimeout(400)
 const ed = await page.locator('.comment-card.editing').count()
-check('comment mode opens dialog/editing', ed > 0 || (await page.locator('.diagram-modal-backdrop').isVisible().catch(() => false)), '')
+check('comment mode opens dialog/editing', ed > 0 || (await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)), '')
 // if dialog
-if (await page.locator('.diagram-modal-backdrop').isVisible().catch(() => false)) {
+if (await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)) {
+  const dialog = page.locator('[data-testid="comment-dialog"]')
+  // Phase 2: Skeleton Dialog's initial focus is the comment textarea.
+  const focusedOnOpen = await page.evaluate(() => document.activeElement?.classList.contains('comment-text-input') || false)
+  check('comment dialog focuses textarea on open', focusedOnOpen, '')
+  // Phase 2: Zag focus trap keeps Tab inside the dialog, and the author
+  // input's next tab stop is the textarea.
+  await dialog.locator('.comment-author-input').focus()
+  await page.keyboard.press('Tab')
+  const tabToTextarea = await page.evaluate(() => document.activeElement?.classList.contains('comment-text-input') || false)
+  let trapped = true
+  const focusTrail = []
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Tab')
+    const step = await page.evaluate(() => {
+      const panel = document.querySelector('[data-testid="comment-dialog"]')
+      const el = document.activeElement
+      return { inside: !!panel && !!el && panel.contains(el), label: el ? `${el.tagName}.${typeof el.className === 'string' ? el.className : ''}` : 'none' }
+    })
+    focusTrail.push(step.label)
+    if (!step.inside) trapped = false
+  }
+  check('Tab cycles inside open comment dialog (author -> textarea, 4 Tabs stay inside)', tabToTextarea && trapped, focusTrail.join(' > '))
   await page.locator('.comment-text-input').first().fill('hello')
   await page.locator('[data-testid="comment-dialog-ok"]').click()
   await page.waitForTimeout(500)
@@ -412,7 +434,7 @@ await page.evaluate(() => {
 })
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
 await page.waitForTimeout(1200)
-const insertSelNoDialog = !(await page.locator('.diagram-modal-backdrop').isVisible().catch(() => false))
+const insertSelNoDialog = !(await page.locator('.dialog-backdrop').first().isVisible().catch(() => false))
 const insertSelText = (await page.locator('#rendered').textContent()) || ''
 check('insert mode by selection wraps ++beta++ without dialog', insertSelNoDialog && insertSelText.includes('++beta++'), `noDialog=${insertSelNoDialog} text=${insertSelText.includes('++beta++')}`)
 

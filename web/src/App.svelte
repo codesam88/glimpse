@@ -13,6 +13,7 @@
   import { getDefaults, findAction, mergeBindings } from './lib/keymap.js'
   import Icon from './lib/Icon.svelte'
   import Menu from './lib/Menu.svelte'
+  import { Dialog, Portal } from '@skeletonlabs/skeleton-svelte'
   import { setRunners, setRunner, runAction as registryRunAction, getAction } from './lib/actions.js'
 
   let html = ''
@@ -47,6 +48,7 @@
   // sidebar comment editing
   let editingCommentId = null
   let commentDialog = null
+  let commentTextareaEl = null
   let editingCommentText = ''
   let editingCommentAuthor = ''
   let contextMenu = null
@@ -1969,7 +1971,7 @@
       const onMarkupBtn = !!(t && typeof t.closest === 'function' && t.closest('[data-testid^="action-review."]'))
       const onMenuTrigger = !!(t && typeof t.closest === 'function' && t.closest('[data-testid^="menu-"]'))
       const onBadge = !!(t && typeof t.closest === 'function' && t.closest('.mode-badge'))
-      const inDialog = !!(t && typeof t.closest === 'function' && t.closest('.diagram-modal-backdrop'))
+      const inDialog = !!(t && typeof t.closest === 'function' && t.closest('.dialog-backdrop, [role="dialog"]'))
       if (!inPreview && !onMarkupBtn && !onMenuTrigger && !onBadge && !inDialog) cancelReviewMode()
     }
   }
@@ -2343,39 +2345,64 @@
 </div>
 </div>
 
-{#if commentDialog}
-  <div class="diagram-modal-backdrop" on:click={cancelCommentDialog}>
-    <div class="diagram-modal" style="max-width:26rem" on:click|stopPropagation>
-      <h3>{commentDialog.mode === 'add' ? 'Add comment' : commentDialog.mode === 'insert' ? 'Insert text' : 'Reply to comment'}</h3>
-      {#if commentDialog.mode !== 'insert'}
-        <input class="comment-author-input" placeholder="author" bind:value={commentDialog.author} />
-      {/if}
-      <textarea class="comment-text-input" style="min-height:4.5rem" bind:value={commentDialog.text} autofocus on:keydown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); confirmCommentDialog() } }}></textarea>
-      <div class="comment-edit-actions">
-        <button on:click={cancelCommentDialog}>Cancel</button>
-        <button data-testid="comment-dialog-ok" disabled={!commentDialog.text.trim()} on:click={confirmCommentDialog}>OK</button>
-      </div>
-    </div>
-  </div>
-{/if}
+<!-- Dialog (the root component) stays mounted so Zag can restore focus on
+     close; only the form inside Content is rendered while the dialog is open. -->
+<Dialog
+  open={!!commentDialog}
+  onOpenChange={({ open: next }) => { if (!next) cancelCommentDialog() }}
+  initialFocusEl={() => commentTextareaEl}
+>
+  <Portal>
+    <Dialog.Backdrop class="dialog-backdrop fixed inset-0 z-[1000] bg-surface-950-50/75" />
+    <Dialog.Positioner class="fixed inset-0 z-[1001] flex items-center justify-center p-4">
+      <Dialog.Content
+        class="dialog-content flex max-h-[95vh] w-[min(26rem,95vw)] flex-col gap-3 rounded-container p-4 preset-filled-surface-100-900 shadow-lg"
+        data-testid="comment-dialog"
+      >
+        <Dialog.Title class="text-lg font-semibold">
+          {commentDialog?.mode === 'add' ? 'Add comment' : commentDialog?.mode === 'insert' ? 'Insert text' : 'Reply to comment'}
+        </Dialog.Title>
+        {#if commentDialog && commentDialog.mode !== 'insert'}
+          <input class="comment-author-input input" placeholder="author" bind:value={commentDialog.author} />
+        {/if}
+        {#if commentDialog}
+          <textarea
+            class="comment-text-input textarea"
+            style="min-height:4.5rem"
+            bind:this={commentTextareaEl}
+            bind:value={commentDialog.text}
+            on:keydown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); confirmCommentDialog() } }}
+          ></textarea>
+          <div class="comment-edit-actions">
+            <button class="btn preset-tonal" on:click={cancelCommentDialog}>Cancel</button>
+            <button class="btn preset-filled-primary-500" data-testid="comment-dialog-ok" disabled={!commentDialog.text.trim()} on:click={confirmCommentDialog}>OK</button>
+          </div>
+        {/if}
+      </Dialog.Content>
+    </Dialog.Positioner>
+  </Portal>
+</Dialog>
 
-{#if settingsOpen}
-  <div class="diagram-modal-backdrop" on:click={() => (settingsOpen = false)}>
-    <div class="diagram-modal settings-modal" on:click|stopPropagation>
-      <button class="diagram-modal-close" on:click={() => (settingsOpen = false)} aria-label="Close settings">✕</button>
-      <h3>Settings</h3>
-      <label><input type="checkbox" bind:checked={settings.autosave} on:change={persistSettings} /> Autosave</label>
-      <label><input type="checkbox" bind:checked={settings.autoReload} on:change={persistSettings} /> Auto-reload on external changes</label>
-      <label>Autosave interval:
-        <select bind:value={settings.autosaveInterval} on:change={persistSettings}>
-          <option value={2000}>2s</option>
-          <option value={5000}>5s</option>
-          <option value={10000}>10s</option>
-        </select>
-      </label>
-    </div>
-  </div>
-{/if}
+<Dialog open={settingsOpen} onOpenChange={({ open: next }) => { settingsOpen = next }}>
+  <Portal>
+    <Dialog.Backdrop class="dialog-backdrop fixed inset-0 z-[1000] bg-surface-950-50/75" />
+    <Dialog.Positioner class="fixed inset-0 z-[1001] flex items-center justify-center p-4">
+      <Dialog.Content class="dialog-content settings-modal relative flex w-[min(26rem,95vw)] flex-col gap-2 rounded-container p-4 preset-filled-surface-100-900 shadow-lg">
+        <Dialog.CloseTrigger class="btn btn-icon preset-tonal absolute right-2 top-2" aria-label="Close settings">✕</Dialog.CloseTrigger>
+        <Dialog.Title class="text-lg font-semibold">Settings</Dialog.Title>
+        <label><input type="checkbox" class="checkbox" bind:checked={settings.autosave} on:change={persistSettings} /> Autosave</label>
+        <label><input type="checkbox" class="checkbox" bind:checked={settings.autoReload} on:change={persistSettings} /> Auto-reload on external changes</label>
+        <label>Autosave interval:
+          <select class="select" bind:value={settings.autosaveInterval} on:change={persistSettings}>
+            <option value={2000}>2s</option>
+            <option value={5000}>5s</option>
+            <option value={10000}>10s</option>
+          </select>
+        </label>
+      </Dialog.Content>
+    </Dialog.Positioner>
+  </Portal>
+</Dialog>
 
 {#if contextMenu}
   <div class="context-menu-backdrop" on:click={closeContextMenu}></div>
@@ -2429,8 +2456,6 @@
   .diagram-modal-backdrop { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.85); display: flex; align-items: center; justify-content: center; padding: 1rem; }
   .diagram-modal { position: relative; max-width: 95vw; max-height: 95vh; background: var(--app-bg); color: var(--app-fg); border: 1px solid var(--app-border); border-radius: 8px; padding: 1rem 1.25rem; box-shadow: 0 8px 32px rgba(0,0,0,0.35); min-width: min(22rem, 90vw); }
   .diagram-modal-body { padding: .5rem 0 0; }
-  .settings-modal label { display: flex; gap: .5rem; align-items: center; margin: .5rem 0; }
-  .settings-modal h3 { margin: 0 0 .5rem; }
   .diagram-modal-close { position: absolute; top: -2.2rem; right: 0; width: 32px; height: 32px; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-toolbar-bg); color: var(--app-fg); cursor: pointer; }
   .diagram-modal-body { display: flex; align-items: center; justify-content: center; }
   .diagram-modal-body svg { max-width: 95vw; max-height: 90vh; width: auto; height: auto; }
