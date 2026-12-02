@@ -32,6 +32,40 @@ const foreignObjects = await page.locator('#rendered foreignObject').count()
 check('no foreignObject in diagrams', foreignObjects === 0, `${foreignObjects}`)
 const sidebar = await page.locator('[data-testid="sidebar"]').count()
 check('sidebar present', sidebar === 1)
+
+// Phase 3: Skeleton Tabs keyboard navigation across the two sidebar tabs.
+// Focus starts on the selected Outline tab; ArrowRight moves focus only
+// (activationMode="manual"), Enter activates the Comments tab.
+await page.locator('[data-testid="tab-outline"]').focus()
+const tabFocus = await page.evaluate(() => ({
+  outline: document.activeElement?.dataset?.testid === 'tab-outline',
+  outlineSelected: document.querySelector('[data-testid="tab-outline"]')?.getAttribute('aria-selected') === 'true',
+}))
+await page.keyboard.press('ArrowRight')
+await page.waitForTimeout(100)
+const tabAfterArrow = await page.evaluate(() => ({
+  commentsFocused: document.activeElement?.dataset?.testid === 'tab-comments',
+  outlineStillSelected: document.querySelector('[data-testid="tab-outline"]')?.getAttribute('aria-selected') === 'true',
+}))
+await page.keyboard.press('Enter')
+await page.waitForTimeout(150)
+const tabAfterEnter = await page.evaluate(() => {
+  const tab = document.querySelector('[data-testid="tab-comments"]')
+  const panel = document.getElementById(tab?.getAttribute('aria-controls') || '')
+  return {
+    commentsSelected: tab?.getAttribute('aria-selected') === 'true',
+    panelVisible: !!panel && !panel.hidden,
+  }
+})
+check(
+  'sidebar tabs keyboard: ArrowRight moves focus, Enter activates',
+  tabFocus.outline && tabFocus.outlineSelected && tabAfterArrow.commentsFocused &&
+    tabAfterArrow.outlineStillSelected && tabAfterEnter.commentsSelected && tabAfterEnter.panelVisible,
+  JSON.stringify({ tabFocus, tabAfterArrow, tabAfterEnter }),
+)
+await page.locator('[data-testid="tab-outline"]').click()
+await page.waitForTimeout(100)
+
 const menus = await page.locator('[data-testid^="menu-"]').count()
 check('menus present', menus >= 3, `${menus}`)
 

@@ -103,7 +103,11 @@ closed menus contribute no duplicate testids; installed API has no
 per-item onSelect (root dispatches via value) and no `avoidCollisions`
 flag (flip/slide/overflowPadding used instead); new ArrowDown e2e pin,
 all prior menu/viewport/hit-test/Escape checks green).
-Phase 2 next: dialogs.
+Phase 2 next: dialogs. Status 2026-12-02: Phase 3 DONE (sidebar Tabs
+with manual activation + native tab roles, preset classes for icon
+buttons/comment cards/inputs/banners/mode-badge; testIds + class hooks
+kept; old-theme vars untouched for Phase 4; new ArrowRight/Enter tab
+pin mutation-checked; full suite green). Phase 4 next: deletion.
 
 Rejected alternatives: shadcn-svelte vendored subset (theming would still
 be ours — contradicts the purpose); Skeleton v3 line (no Menu/Dialog);
