@@ -49,7 +49,13 @@ All notable changes to Glimpse. Format based on
   width and reaches the top edge (no body padding, no border radius). File /
   View / Review menus form a separate menubar row above a quick-access
   toolbar row, with a header background distinct from the window background
-  across all 5 themes.
+  across all themes.
+- **Theme system replaced by Skeleton presets** — the five hand-rolled themes
+  (GitHub Light/Dark, VS Light/Dark, Discord) are gone. The View menu now
+  offers three Skeleton presets (Cerberus, Rose Pine, Terminus) plus an
+  independent Dark mode toggle; the choice persists. Diagram palettes are
+  derived from the active preset at render time instead of being hand-authored
+  per theme. Existing installs keep their light/dark mode across the upgrade.
 
 ### Added
 

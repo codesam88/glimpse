@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify'
-import { getMermaidConfig, currentThemeId } from './themes.js'
+import { getMermaidConfig, appearanceKey } from './mermaidTheme.js'
 
 const SVG_PROFILE = { USE_PROFILES: { svg: true, svgFilters: true }, ALLOW_DATA_ATTR: true }
 const HTML_PROFILE = { USE_PROFILES: { html: true, svg: true, svgFilters: true }, ALLOW_DATA_ATTR: true }
@@ -62,7 +62,7 @@ async function renderPlantUml(ph, code) {
   const vizMod = await import('@viz-js/viz')
   if (!window.PLANTUML_VIZ) window.PLANTUML_VIZ = vizMod
   const plantuml = await import('@plantuml/core')
-  const dark = document.documentElement.classList.contains('dark')
+  const dark = document.documentElement.dataset.mode === 'dark'
   const lines = code.split('\n')
   const svg = await new Promise((resolve, reject) => {
     let done = false
@@ -159,7 +159,7 @@ export async function renderDiagrams(root) {
     const lang = (ph.dataset.diagram || '').toLowerCase()
     let code = ''
     try { code = decodeCode(ph.dataset.code || '') } catch (e) { code = '' }
-    const key = lang + '\\u0000' + currentThemeId() + '\\u0000' + code
+    const key = lang + '\\u0000' + appearanceKey() + '\\u0000' + code
     ph.dataset.rendered = '1'
     if (!isDiagramTypeEnabled(normalizeDiagramType(lang))) {
       renderDisabledDiagram(ph, code)

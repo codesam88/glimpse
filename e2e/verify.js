@@ -69,13 +69,18 @@ await page.waitForTimeout(100)
 const menus = await page.locator('[data-testid^="menu-"]').count()
 check('menus present', menus >= 3, `${menus}`)
 
-// Phase 0: a Skeleton preset is active on <html>, default cerberus. The legacy
-// 5-theme picker still works, but it now writes its id to `data-app-theme`.
-const htmlTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'))
+// Phase 0: a Skeleton preset is active on <html>, default cerberus, light mode.
+// Phase 4b: the preset switcher (View > Cerberus/Rose Pine/Terminus) writes
+// `data-theme`; the separate Dark mode item drives `data-mode`.
+const htmlTheme = await page.evaluate(() => ({
+  theme: document.documentElement.getAttribute('data-theme'),
+  mode: document.documentElement.getAttribute('data-mode'),
+}))
 check(
-  'html carries a registered preset theme (default cerberus)',
-  htmlTheme === 'cerberus' || htmlTheme === 'rosepine' || htmlTheme === 'terminus',
-  `data-theme=${htmlTheme} (default must be cerberus)`,
+  'html carries a registered preset theme (default cerberus, light)',
+  (htmlTheme.theme === 'cerberus' || htmlTheme.theme === 'rosepine' || htmlTheme.theme === 'terminus') &&
+    htmlTheme.mode === 'light' && htmlTheme.theme === 'cerberus',
+  `data-theme=${htmlTheme.theme} data-mode=${htmlTheme.mode} (default must be cerberus+light)`,
 )
 
 // Phase 4a: preflight must not flatten reading-view typography (permanent
@@ -574,18 +579,112 @@ await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
 await page.locator('.menu-popover .menu-item').filter({ hasText: 'Show CriticMarkup' }).first().click()
 await page.waitForTimeout(800)
 
-// Phase 0: the legacy dark-mode control (View > GitHub Dark) flips the
-// Skeleton `data-mode` hook and the computed body surface color.
-const modeLight = await page.evaluate(() => document.documentElement.getAttribute('data-mode'))
-const bodyBgLight = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
-await page.locator('[data-testid="menu-view"]').click()
-await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
-await page.locator('[data-testid="action-theme.github-dark"]').click()
-await page.waitForTimeout(600)
-const modeDark = await page.evaluate(() => document.documentElement.getAttribute('data-mode'))
-const bodyBgDark = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
-check('dark toggle sets data-mode="dark"', modeLight === 'light' && modeDark === 'dark', `${modeLight} -> ${modeDark}`)
-check('dark toggle changes computed body background', bodyBgDark !== bodyBgLight, `${bodyBgLight} -> ${bodyBgDark}`)
+// Phase 4b: preset switcher + explicit dark mode. The reading view must stay
+// legible under every preset (tokens change) and both modes (the mermaid
+// palette is derived at render time from the live preset tokens).
+const fixtureModePath = fileURLToPath(new URL('../web/public/fixture.md', import.meta.url))
+await page.locator('input[type=file]').setInputFiles(fixtureModePath)
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForFunction(() => document.querySelectorAll('#rendered svg').length > 0, { timeout: 20000 })
+await page.waitForTimeout(1200)
+
+const chooseViewItem = async (testId) => {
+  await page.locator('[data-testid="menu-view"]').click()
+  await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+  await page.locator(`[data-testid="${testId}"]`).click()
+  await page.waitForTimeout(900)
+}
+
+const appearanceSnapshot = () => page.evaluate(() => {
+  const lum = (css) => {
+    const m = String(css).match(/rgba?\(([^)]+)\)/)
+    if (!m) return null
+    const [r, g, b] = m[1].split(/[\s,/]+/).filter(Boolean).slice(0, 3).map(Number)
+    const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+  }
+  const root = document.documentElement
+  const cs = getComputedStyle(root)
+  const rect = document.querySelector('#rendered svg .node rect')
+  const label = document.querySelector('#rendered svg .nodeLabel, #rendered svg .node text')
+  const rendered = document.querySelector('#rendered')
+  const labelPaint = label ? (getComputedStyle(label).fill || getComputedStyle(label).color) : null
+  return {
+    theme: root.dataset.theme,
+    mode: root.dataset.mode,
+    scheme: cs.colorScheme,
+    svgCount: document.querySelectorAll('#rendered svg').length,
+    nodeFill: rect ? getComputedStyle(rect).fill : null,
+    nodeFillLum: rect ? lum(getComputedStyle(rect).fill) : null,
+    labelPaint,
+    labelLum: labelPaint ? lum(labelPaint) : null,
+    surface50: cs.getPropertyValue('--color-surface-50').trim(),
+    surface950: cs.getPropertyValue('--color-surface-950').trim(),
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    renderedVisible: !!rendered && rendered.getBoundingClientRect().height > 0,
+  }
+})
+
+const presetSnapshots = []
+for (const preset of ['cerberus', 'rosepine', 'terminus']) {
+  await chooseViewItem(`action-theme-preset-${preset}`)
+  const snap = await appearanceSnapshot()
+  presetSnapshots.push(snap)
+  console.log(`[theme] preset=${preset} mode=${snap.mode} scheme=${snap.scheme} surface50=${snap.surface50} surface950=${snap.surface950} nodeFill=${snap.nodeFill} label=${snap.labelPaint} svgs=${snap.svgCount}`)
+  check(
+    `preset ${preset}: data-theme set, #rendered visible, diagrams render, zero page errors`,
+    snap.theme === preset && snap.mode === 'light' && snap.renderedVisible && snap.svgCount > 0 && pageErrors.length === 0,
+    JSON.stringify({ theme: snap.theme, visible: snap.renderedVisible, svgs: snap.svgCount, errors: pageErrors.length }),
+  )
+}
+check(
+  'switching preset switches the live token values',
+  presetSnapshots[0].surface950 !== presetSnapshots[1].surface950 &&
+    presetSnapshots[0].surface50 !== presetSnapshots[1].surface50,
+  `cerberus=${presetSnapshots[0].surface950}/${presetSnapshots[0].surface50} rosepine=${presetSnapshots[1].surface950}/${presetSnapshots[1].surface50}`,
+)
+check(
+  'rosepine renders at least one mermaid diagram',
+  presetSnapshots[1].svgCount > 0,
+  `${presetSnapshots[1].svgCount} svg`,
+)
+const lightSnap = presetSnapshots[presetSnapshots.length - 1]
+
+// Explicit dark mode control (no longer implied by picking a dark theme).
+await chooseViewItem('action-theme-dark-mode')
+const darkSnap = await appearanceSnapshot()
+console.log(`[theme] dark mode: mode=${darkSnap.mode} scheme=${darkSnap.scheme} bodyBg=${darkSnap.bodyBg} surface950=${darkSnap.surface950} nodeFill=${darkSnap.nodeFill} label=${darkSnap.labelPaint}`)
+check(
+  'Dark mode sets data-mode="dark", color-scheme dark, and flips the body surface',
+  darkSnap.mode === 'dark' && darkSnap.scheme === 'dark' && darkSnap.bodyBg !== lightSnap.bodyBg,
+  `mode=${darkSnap.mode} scheme=${darkSnap.scheme} body=${lightSnap.bodyBg} -> ${darkSnap.bodyBg}`,
+)
+check(
+  'light mermaid palette is legible (light nodes, dark labels)',
+  lightSnap.nodeFillLum !== null && lightSnap.nodeFillLum > 0.5 && lightSnap.labelLum !== null && lightSnap.labelLum < 0.5,
+  `fill=${lightSnap.nodeFill} lum=${lightSnap.nodeFillLum?.toFixed(3)} label=${lightSnap.labelPaint} lum=${lightSnap.labelLum?.toFixed(3)}`,
+)
+check(
+  'dark mermaid palette is legible (dark nodes, light labels)',
+  darkSnap.nodeFillLum !== null && darkSnap.nodeFillLum < 0.3 && darkSnap.labelLum !== null && darkSnap.labelLum > 0.6,
+  `fill=${darkSnap.nodeFill} lum=${darkSnap.nodeFillLum?.toFixed(3)} label=${darkSnap.labelPaint} lum=${darkSnap.labelLum?.toFixed(3)}`,
+)
+
+// Persistence across a restart: preset + mode come back from localStorage.
+await page.reload({ waitUntil: 'networkidle' })
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForFunction(() => document.querySelectorAll('#rendered svg').length > 0, { timeout: 20000 })
+await page.waitForTimeout(800)
+const persisted = await page.evaluate(() => ({
+  theme: document.documentElement.dataset.theme,
+  mode: document.documentElement.dataset.mode,
+  scheme: getComputedStyle(document.documentElement).colorScheme,
+}))
+check(
+  'appearance persists across reload (preset + dark mode)',
+  persisted.theme === 'terminus' && persisted.mode === 'dark' && persisted.scheme === 'dark',
+  JSON.stringify(persisted),
+)
 
 const pageErrs = pageErrors.length
 check('zero page errors', pageErrs === 0, pageErrors.slice(0, 3).join(' | '))
