@@ -13,7 +13,7 @@
   import { getDefaults, findAction, mergeBindings } from './lib/keymap.js'
   import Icon from './lib/Icon.svelte'
   import Menu from './lib/Menu.svelte'
-  import { Dialog, Portal } from '@skeletonlabs/skeleton-svelte'
+  import { Dialog, Portal, Tabs } from '@skeletonlabs/skeleton-svelte'
   import { setRunners, setRunner, runAction as registryRunAction, getAction } from './lib/actions.js'
 
   let html = ''
@@ -2072,14 +2072,14 @@
   <div class="toolbar" role="toolbar" aria-label="Quick access toolbar" data-testid="quickbar">
 
   <button
-    class="icon-btn"
+    class="icon-btn btn btn-icon preset-tonal"
     data-testid="action-file.open"
     title="Open"
     on:click={() => registryRunAction('file.open')}
   ><Icon name="folder-open" size={16} /></button>
 
   <button
-    class="icon-btn"
+    class="icon-btn btn btn-icon preset-tonal"
     data-testid="action-file.save"
     title={`Save${getAction('file.save').shortcut?.length ? ' (' + getAction('file.save').shortcut.join(' / ') + ')' : ''}`}
     disabled={isTauri() ? (!currentPath || !dirty) : !dirty}
@@ -2089,7 +2089,7 @@
 
 
   <button
-    class="icon-btn"
+    class="icon-btn btn btn-icon preset-tonal"
     class:active={reviewMode === 'highlight'}
     data-testid="action-review.highlight"
     title="Highlight mode (Ctrl+H)"
@@ -2098,7 +2098,7 @@
   ><Icon name="format-highlight" size={16} /></button>
 
   <button
-    class="icon-btn"
+    class="icon-btn btn btn-icon preset-tonal"
     class:active={reviewMode === 'delete'}
     data-testid="action-review.strike"
     title="Delete mode (Ctrl+D)"
@@ -2107,7 +2107,7 @@
   ><Icon name="format-strike" size={16} /></button>
 
   <button
-    class="icon-btn"
+    class="icon-btn btn btn-icon preset-tonal"
     data-testid="action-review.insert"
     title="Insert markup (editor selection)"
     aria-label="Insert markup (editor selection)"
@@ -2115,7 +2115,7 @@
   ><Icon name="plus" size={16} /></button>
 
   <button
-    class="icon-btn"
+    class="icon-btn btn btn-icon preset-tonal"
     class:active={reviewMode === 'note'}
     data-testid="action-review.comment"
     title="Comment mode (Ctrl+N)"
@@ -2126,7 +2126,7 @@
   <div class="toolbar-spacer"></div>
 
   {#if reviewMode}
-    <span class="mode-badge" role="status">
+    <span class="mode-badge preset-filled-primary-500 rounded-full px-2.5 py-1 text-sm" role="status">
       {reviewMode === 'highlight' ? 'Highlight mode — select text in preview' : reviewMode === 'delete' ? 'Delete mode — select text in preview' : 'Note mode — click or select text'}
       <button on:click={cancelReviewMode} title="Cancel (Esc)">✕</button>
     </span>
@@ -2134,14 +2134,14 @@
 
   <div class="toolbar-end">
     <button
-      class="icon-btn"
+      class="icon-btn btn btn-icon preset-tonal"
       data-testid="action-nav.back"
       title={`Back${getAction('nav.back').shortcut?.length ? ' (' + getAction('nav.back').shortcut.join(' / ') + ')' : ''}`}
       disabled={navIndex <= 0}
       on:click={() => registryRunAction('nav.back')}
     ><Icon name="arrow-left" size={16} /></button>
     <button
-      class="icon-btn"
+      class="icon-btn btn btn-icon preset-tonal"
       data-testid="action-nav.forward"
       title={`Forward${getAction('nav.forward').shortcut?.length ? ' (' + getAction('nav.forward').shortcut.join(' / ') + ')' : ''}`}
       disabled={navIndex >= navHistory.length - 1}
@@ -2162,7 +2162,7 @@
       <button on:click={zoomIn} disabled={zoom >= 3} title="Zoom in">+</button>
     </div>
     <button
-      class="sidebar-icon-btn"
+      class="sidebar-icon-btn btn btn-icon preset-tonal"
       on:click={toggleSidebar}
       title={sidebarOpen ? 'Collapse Sidebar' : 'Expand Sidebar'}
       aria-label={sidebarOpen ? 'Collapse Sidebar' : 'Expand Sidebar'}
@@ -2181,29 +2181,29 @@
 {/if}
 
 {#if conflict}
-  <div class="conflict-banner" role="alert">
+  <div class="conflict-banner preset-tonal-warning" role="alert">
     <span>File changed on disk.</span>
-    <button on:click={reloadFromDisk}>Reload from disk</button>
-    <button on:click={keepEditing}>Keep editing</button>
+    <button class="btn btn-sm preset-tonal-surface" on:click={reloadFromDisk}>Reload from disk</button>
+    <button class="btn btn-sm preset-tonal-surface" on:click={keepEditing}>Keep editing</button>
   </div>
 {/if}
 {#if linkError}
-  <div class="link-error-card" role="alert">
+  <div class="link-error-card preset-tonal-error" role="alert">
     <span>{linkError.message}</span>
-    <button on:click={() => (linkError = null)}>Dismiss</button>
+    <button class="btn btn-sm preset-tonal-surface" on:click={() => (linkError = null)}>Dismiss</button>
   </div>
 {/if}
 {#if includeOpenPath}
-  <div class="conflict-banner" role="status">
+  <div class="conflict-banner preset-tonal-surface" role="status">
     <span>included from {includeOpenPath} — read-only in parent</span>
-    <button on:click={() => openIncludedPath(includeOpenPath)}>Open ↗</button>
-    <button on:click={() => (includeOpenPath = null)}>Dismiss</button>
+    <button class="btn btn-sm preset-tonal-surface" on:click={() => openIncludedPath(includeOpenPath)}>Open ↗</button>
+    <button class="btn btn-sm preset-tonal-surface" on:click={() => (includeOpenPath = null)}>Dismiss</button>
   </div>
 {/if}
 {#if externalChange}
-  <div class="conflict-banner" role="status">
+  <div class="conflict-banner preset-tonal-surface" role="status">
     <span>File changed on disk.</span>
-    <button on:click={() => { const t = externalChange.diskText; externalChange = null; loadingFile = true; text = t; lastHash = ''; loadText(t).then(() => { loadingFile = false; dirty = false }) }}>Reload</button>
+    <button class="btn btn-sm preset-tonal-surface" on:click={() => { const t = externalChange.diskText; externalChange = null; loadingFile = true; text = t; lastHash = ''; loadText(t).then(() => { loadingFile = false; dirty = false }) }}>Reload</button>
   </div>
 {/if}
 
@@ -2228,19 +2228,32 @@
     </div>
     {#if sidebarOpen}
       <aside class="sidebar" data-testid="sidebar">
-        <div class="sidebar-header">
-          <button class="sidebar-collapse" on:click={() => (sidebarOpen = false, persist('sidebarOpen', false))} aria-label="Collapse sidebar" data-testid="sidebar-collapse">›</button>
-          <div class="sidebar-tabs" role="tablist">
-            <button class="sidebar-tab" class:active={sidebarTab === 'outline'} on:click={() => setSidebarTab('outline')} data-testid="tab-outline">
-              Outline ({outlineItems.length})
-            </button>
-            <button class="sidebar-tab" class:active={sidebarTab === 'comments'} on:click={() => setSidebarTab('comments')} data-testid="tab-comments">
-              Comments ({commentItems.length})
-            </button>
+        <Tabs
+          value={sidebarTab}
+          onValueChange={({ value }) => { if (value === 'outline' || value === 'comments') setSidebarTab(value) }}
+          activationMode="manual"
+          class="flex min-h-0 flex-1 flex-col"
+        >
+          <div class="sidebar-header">
+            <button class="sidebar-collapse btn btn-icon btn-sm preset-tonal" on:click={() => (sidebarOpen = false, persist('sidebarOpen', false))} aria-label="Collapse sidebar" data-testid="sidebar-collapse">›</button>
+            <Tabs.List class="sidebar-tabs">
+              <Tabs.Trigger
+                value="outline"
+                data-testid="tab-outline"
+                class={`sidebar-tab btn btn-sm flex-1 ${sidebarTab === 'outline' ? 'preset-filled-primary-500' : 'preset-tonal'}`}
+              >
+                Outline ({outlineItems.length})
+              </Tabs.Trigger>
+              <Tabs.Trigger
+                value="comments"
+                data-testid="tab-comments"
+                class={`sidebar-tab btn btn-sm flex-1 ${sidebarTab === 'comments' ? 'preset-filled-primary-500' : 'preset-tonal'}`}
+              >
+                Comments ({commentItems.length})
+              </Tabs.Trigger>
+            </Tabs.List>
           </div>
-        </div>
-        <div class="sidebar-body">
-          {#if sidebarTab === 'outline'}
+          <Tabs.Content value="outline" class="sidebar-body">
             {#if outlineItems.length === 0}
               <p class="empty-state" data-testid="outline-empty">No headings</p>
             {/if}
@@ -2259,24 +2272,25 @@
                 </li>
               {/each}
             </ul>
-          {:else}
+          </Tabs.Content>
+          <Tabs.Content value="comments" class="sidebar-body">
             {#if commentItems.length === 0}
               <p class="empty-state" data-testid="comments-empty">No comments</p>
             {/if}
             <div class="comment-cards">
               {#each commentItems as c (c.id)}
                 {#if editingCommentId === c.id}
-                  <div class="comment-card editing" data-testid="comment-card" data-kind={c.kind} data-line={c.line}>
-                    <input class="comment-author-input" placeholder="author" bind:value={editingCommentAuthor} />
-                    <textarea class="comment-text-input" bind:value={editingCommentText}></textarea>
+                  <div class="comment-card editing card preset-filled-surface-100-900 p-2" data-testid="comment-card" data-kind={c.kind} data-line={c.line}>
+                    <input class="comment-author-input input" placeholder="author" bind:value={editingCommentAuthor} />
+                    <textarea class="comment-text-input textarea" bind:value={editingCommentText}></textarea>
                     <div class="comment-edit-actions">
-                      <button on:click={() => saveEditComment(c)} data-testid="comment-save">Save</button>
-                      <button on:click={cancelEditComment}>Cancel</button>
+                      <button class="btn btn-xs preset-filled-primary-500" on:click={() => saveEditComment(c)} data-testid="comment-save">Save</button>
+                      <button class="btn btn-xs preset-tonal" on:click={cancelEditComment}>Cancel</button>
                     </div>
                   </div>
                 {:else}
                   <div
-                    class="comment-card"
+                    class={`comment-card card preset-filled-surface-100-900 p-2 ${c.id === activeCommentId ? 'preset-tonal-primary' : ''}`}
                     class:active={c.id === activeCommentId}
                     data-testid="comment-card"
                     data-kind={c.kind}
@@ -2287,13 +2301,13 @@
                     on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') scrollToComment(c) }}
                     on:contextmenu|preventDefault={(e) => openContextMenu(e, c)}
                   >
-                    {#if c.author}<div class="comment-author">@{c.author}</div>{/if}
+                    {#if c.author}<div class="comment-author text-primary-500">@{c.author}</div>{/if}
                     <div class="comment-excerpt">{c.text || '(empty)'}</div>
                     <div class="comment-meta">Line {c.line + 1} · {c.kind}</div>
                     {#if c.kind === 'critic'}
-                      <button class="comment-edit-btn" data-testid="comment-edit" on:click|stopPropagation={() => startEditComment(c)}>Edit</button>
-                      <button class="comment-edit-btn" data-testid="comment-reply" on:click|stopPropagation={() => replyComment(c)}>↩</button>
-                      <button class="comment-edit-btn" data-testid="comment-delete" on:click|stopPropagation={() => deleteComment(c)}>🗑</button>
+                      <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-edit" on:click|stopPropagation={() => startEditComment(c)}>Edit</button>
+                      <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-reply" on:click|stopPropagation={() => replyComment(c)}>↩</button>
+                      <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-delete" on:click|stopPropagation={() => deleteComment(c)}>🗑</button>
                     {/if}
                   </div>
                 {/if}
@@ -2301,17 +2315,17 @@
                 <div class="comment-replies">
                   {#each c.replies as r (r.id)}
                     {#if editingCommentId === r.id}
-                      <div class="comment-card editing reply" data-testid="comment-card" data-kind={r.kind} data-line={r.line}>
-                        <input class="comment-author-input" placeholder="author" bind:value={editingCommentAuthor} />
-                        <textarea class="comment-text-input" bind:value={editingCommentText}></textarea>
+                      <div class="comment-card editing reply card preset-filled-surface-100-900 p-2" data-testid="comment-card" data-kind={r.kind} data-line={r.line}>
+                        <input class="comment-author-input input" placeholder="author" bind:value={editingCommentAuthor} />
+                        <textarea class="comment-text-input textarea" bind:value={editingCommentText}></textarea>
                         <div class="comment-edit-actions">
-                          <button on:click={() => saveEditComment(r)} data-testid="comment-save">Save</button>
-                          <button on:click={cancelEditComment}>Cancel</button>
+                          <button class="btn btn-xs preset-filled-primary-500" on:click={() => saveEditComment(r)} data-testid="comment-save">Save</button>
+                          <button class="btn btn-xs preset-tonal" on:click={cancelEditComment}>Cancel</button>
                         </div>
                       </div>
                     {:else}
                       <div
-                        class="comment-card reply"
+                        class={`comment-card reply card preset-filled-surface-100-900 p-2 ${r.id === activeCommentId ? 'preset-tonal-primary' : ''}`}
                         class:active={r.id === activeCommentId}
                         data-testid="comment-card"
                         data-kind={r.kind}
@@ -2322,13 +2336,13 @@
                         on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') scrollToComment(r) }}
                         on:contextmenu|preventDefault={(e) => openContextMenu(e, r)}
                       >
-                        {#if r.author}<div class="comment-author">@{r.author}</div>{/if}
+                        {#if r.author}<div class="comment-author text-primary-500">@{r.author}</div>{/if}
                         <div class="comment-excerpt">{r.text || '(empty)'}</div>
                         <div class="comment-meta">Line {r.line + 1} · {r.kind}</div>
                         {#if r.kind === 'critic'}
-                          <button class="comment-edit-btn" data-testid="comment-edit" on:click|stopPropagation={() => startEditComment(r)}>Edit</button>
-                          <button class="comment-edit-btn" data-testid="comment-reply" on:click|stopPropagation={() => replyComment(r)}>↩</button>
-                          <button class="comment-edit-btn" data-testid="comment-delete" on:click|stopPropagation={() => deleteComment(r)}>🗑</button>
+                          <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-edit" on:click|stopPropagation={() => startEditComment(r)}>Edit</button>
+                          <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-reply" on:click|stopPropagation={() => replyComment(r)}>↩</button>
+                          <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-delete" on:click|stopPropagation={() => deleteComment(r)}>🗑</button>
                         {/if}
                       </div>
                     {/if}
@@ -2337,8 +2351,8 @@
               {/if}
               {/each}
             </div>
-          {/if}
-        </div>
+          </Tabs.Content>
+        </Tabs>
       </aside>
     {/if}
   </div>
@@ -2433,18 +2447,17 @@
   .menubar :global(.menu-trigger:hover) { background: rgba(128,128,128,0.15); }
   .toolbar { display: flex; gap: 0.35rem; align-items: center; flex-wrap: nowrap; min-width: 0; }
   .app-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 1rem 1rem; overflow: auto; }
-  .toolbar button, .toolbar .file-label, .toolbar .theme-picker { height: 32px; padding: 0 0.5rem; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-bg); color: var(--app-fg); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 0.85rem; line-height: 1; box-sizing: border-box; }
+  .toolbar button, .toolbar .file-label, .toolbar .theme-picker { height: 32px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 0.85rem; line-height: 1; box-sizing: border-box; }
   .toolbar button:hover { filter: brightness(0.97); }
-  .toolbar button.active { outline: 2px solid var(--app-accent); }
+  .toolbar button.active { outline: 2px solid var(--color-primary-500); }
   .toolbar button :global(svg) { display: block; }
   .toolbar button:disabled { opacity: 0.45; cursor: not-allowed; }
   .toolbar select option { background: var(--app-toolbar-bg); color: var(--app-fg); }
   .toolbar-group { display: inline-flex; gap: 0.25rem; align-items: center; flex-shrink: 0; }
   .toolbar-spacer { flex: 1 1 auto; min-width: 0.5rem; }
   .toolbar-end { display: inline-flex; gap: 0.4rem; align-items: center; flex-shrink: 0; }
-  .icon-btn { width: 32px; padding: 0; }
-  .mode-badge { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.2rem 0.6rem; border: 1px solid var(--app-accent); border-radius: 999px; background: var(--app-accent); color: #fff; font-size: 0.8rem; }
-  .mode-badge button { border: none; background: transparent; color: #fff; cursor: pointer; padding: 0 0.2rem; height: auto; }
+  .mode-badge { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .mode-badge button { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 0.2rem; height: auto; }
   .preview-scroll.review-mode { cursor: crosshair; }
   :global(.diagram-placeholder) { position: relative; }
   :global(.diagram-controls) { position: absolute; top: 0.4rem; right: 0.4rem; display: flex; gap: 0.25rem; opacity: 0; transition: opacity 0.15s; z-index: 5; }
@@ -2459,7 +2472,6 @@
   .diagram-modal-close { position: absolute; top: -2.2rem; right: 0; width: 32px; height: 32px; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-toolbar-bg); color: var(--app-fg); cursor: pointer; }
   .diagram-modal-body { display: flex; align-items: center; justify-content: center; }
   .diagram-modal-body svg { max-width: 95vw; max-height: 90vh; width: auto; height: auto; }
-  .sidebar-icon-btn { width: 32px; padding: 0; font-size: 1.1rem; font-weight: 700; }
   .zoom-stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--app-border); border-radius: 4px; overflow: hidden; background: var(--app-bg); height: 32px; }
   .zoom-stepper button { border: none; border-radius: 0; height: 32px; padding: 0 0.6rem; background: var(--app-bg); color: var(--app-fg); }
   .zoom-stepper button + button { border-left: 1px solid var(--app-border); }
@@ -2473,12 +2485,11 @@
   .split { display: grid; flex: 1 1 auto; min-height: 0; gap: 0; }
   .split.preview-mode .editor-pane,
   .split.preview-mode .divider { display: none; }
-  .conflict-banner { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; background: #fff3cd; color: #664d03; border: 1px solid #ffecb5; border-radius: 4px; }
-  .link-error-card { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; background: #f8d7da; color: #721c24; border: 1px solid #f5c2c7; border-radius: 4px; }
-  .link-error-card button { padding: 0.2rem 0.5rem; border: 1px solid #f5c2c7; border-radius: 4px; background: #fff; color: #721c24; cursor: pointer; }
-  :global(.include-header) { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0.5rem; margin-bottom: 0.25rem; background: var(--app-toolbar-bg); border-bottom: 1px solid var(--app-border); font-size: 0.75rem; color: var(--app-fg); }
+  .conflict-banner { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; border-radius: 4px; }
+  .link-error-card { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; border-radius: 4px; }
+  :global(.include-header) { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0.5rem; margin-bottom: 0.25rem; background: var(--color-surface-100-900); border-bottom: 1px solid var(--color-surface-200-800); font-size: 0.75rem; color: var(--color-surface-950-50); }
   :global(.include-path) { opacity: 0.8; }
-  :global(.include-open) { border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-bg); color: var(--app-fg); cursor: pointer; padding: 0.1rem 0.4rem; font-size: 0.7rem; }
+  :global(.include-open) { border: 0; border-radius: var(--radius-base); background: var(--color-surface-200-800); color: var(--color-surface-950-50); cursor: pointer; padding: 0.1rem 0.4rem; font-size: 0.7rem; }
   :global(.heading-flash) { background: rgba(255, 235, 59, 0.45); transition: background 1.2s ease; }
   .toolbar button span.active { font-weight: 700; text-decoration: underline; }
   .pane { overflow: hidden; min-width: 0; min-height: 0; }
@@ -2487,11 +2498,8 @@
   .preview-scroll { height: 100%; overflow: auto; padding: 0 1rem; position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
   .sidebar { width: 280px; min-width: 280px; max-width: 280px; height: 100%; overflow: hidden; border-left: 1px solid var(--app-border); background: var(--app-toolbar-bg); color: var(--app-fg); display: flex; flex-direction: column; }
   .sidebar-header { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem; border-bottom: 1px solid var(--app-border); position: sticky; top: 0; background: var(--app-toolbar-bg); z-index: 5; }
-  .sidebar-collapse { padding: 0.2rem 0.5rem; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-toolbar-bg); color: var(--app-fg); cursor: pointer; }
-  .sidebar-tabs { display: flex; gap: 0.25rem; flex: 1; }
-  .sidebar-tab { flex: 1; padding: 0.3rem 0.5rem; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-toolbar-bg); color: var(--app-fg); cursor: pointer; font-size: 0.8rem; }
-  .sidebar-tab.active { font-weight: 700; background: var(--app-accent); color: #fff; border-color: var(--app-accent); }
-  .sidebar-body { padding: 0.5rem; flex: 1; overflow: auto; min-height: 0; }
+  :global(.sidebar-tabs) { display: flex; gap: 0.25rem; flex: 1; }
+  :global(.sidebar-body) { padding: 0.5rem; flex: 1; overflow: auto; min-height: 0; }
   .empty-state { color: var(--app-fg); opacity: 0.6; font-size: 0.85rem; }
   .outline-list { list-style: none; margin: 0; padding: 0; }
   .outline-item { margin: 0.15rem 0; }
@@ -2499,14 +2507,11 @@
   .outline-link:hover { background: rgba(128,128,128,0.15); }
   .outline-link.active { font-weight: 700; color: var(--app-accent); }
   .comment-cards { display: flex; flex-direction: column; gap: 0.5rem; }
-  .comment-card { text-align: left; width: 100%; padding: 0.5rem; border: 1px solid var(--app-border); border-radius: 6px; background: var(--md-bg); color: var(--md-fg); cursor: pointer; }
-  .comment-card.active { border-color: var(--app-accent); box-shadow: 0 0 0 1px var(--app-accent); }
+  .comment-card { text-align: left; width: 100%; cursor: pointer; }
   .comment-card.reply { margin-left: 1rem; }
   .comment-excerpt { font-size: 0.85rem; margin-bottom: 0.25rem; word-break: break-word; }
-  .comment-author { font-size: 0.75rem; font-weight: 700; color: var(--app-accent); margin-bottom: 0.15rem; }
-  .comment-edit-btn { margin-top: 0.25rem; padding: 0.15rem 0.4rem; font-size: 0.7rem; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-bg); color: var(--app-fg); cursor: pointer; }
+  .comment-author { font-size: 0.75rem; font-weight: 700; margin-bottom: 0.15rem; }
   .comment-card.editing { display: flex; flex-direction: column; gap: 0.35rem; }
-  .comment-author-input, .comment-text-input { width: 100%; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-bg); color: var(--app-fg); padding: 0.3rem; font-size: 0.8rem; }
   .comment-text-input { min-height: 3rem; resize: vertical; }
   .comment-edit-actions { display: flex; gap: 0.25rem; }
   .context-menu-backdrop { position: fixed; inset: 0; z-index: 900; }
