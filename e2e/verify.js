@@ -95,6 +95,24 @@ if (allTrigs.length >= 2) {
   await page.waitForTimeout(100)
 }
 
+// Phase 1: Skeleton/Zag keyboard navigation. Zag keeps DOM focus on the menu
+// content and expresses the focused item via data-highlighted (plus
+// aria-activedescendant); ArrowDown must advance that item.
+await page.locator('[data-testid="menu-file"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+const highlightedIndex = () =>
+  page.evaluate(() => {
+    const items = [...document.querySelectorAll('.menu-popover [role="menuitem"]')]
+    return items.findIndex((el) => el.hasAttribute('data-highlighted'))
+  })
+await page.keyboard.press('ArrowDown')
+const highlightedFirst = await highlightedIndex()
+await page.keyboard.press('ArrowDown')
+const highlightedNext = await highlightedIndex()
+check('ArrowDown moves focus to the next menuitem', highlightedFirst === 0 && highlightedNext > highlightedFirst, `first=${highlightedFirst} next=${highlightedNext}`)
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+
 // View menu composition + ordering.
 await page.locator('[data-testid="menu-view"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })

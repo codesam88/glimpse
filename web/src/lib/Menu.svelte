@@ -1,5 +1,5 @@
 <script>
-  import { tick } from 'svelte'
+  import { Menu } from '@skeletonlabs/skeleton-svelte'
   import Icon from './Icon.svelte'
   let {
     label = '',
@@ -9,173 +9,75 @@
     testId = '',
   } = $props()
 
-  let triggerEl = $state(null)
-  let popoverEl = $state(null)
-  let pos = $state(null)
-
-  function close() {
-    open = false
-    pos = null
-    removeListeners()
+  // Zag identifies items by value (not index), so ids stay stable while the
+  // item list is rebuilt on every parent state change.
+  function itemValue(item, i) {
+    return item.id || `item-${i}`
   }
-
-  function toggle() {
-    open = !open
-  }
-
-  function handleKey(e) {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault()
-      toggle()
-    } else if (e.key === 'Escape') {
-      close()
-    }
-  }
-
-  function onWindowClick(e) {
-    if (!open) return
-    if (triggerEl && triggerEl.contains(e.target)) return
-    if (popoverEl && popoverEl.contains(e.target)) return
-    close()
-  }
-
-  function onWindowKey(e) {
-    if (e.key === 'Escape' && open) close()
-  }
-
-  function onScroll() {
-    if (open) close()
-  }
-
-  function onResize() {
-    if (open) close()
-  }
-
-  function addListeners() {
-    window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', onResize)
-  }
-
-  function removeListeners() {
-    window.removeEventListener('scroll', onScroll, true)
-    window.removeEventListener('resize', onResize)
-  }
-
-  function measure() {
-    if (!triggerEl || !popoverEl) return
-    const rect = triggerEl.getBoundingClientRect()
-    const ph = popoverEl.offsetHeight
-    const pw = popoverEl.offsetWidth
-    const vw = window.innerWidth
-    const vh = window.innerHeight
-    let top
-    let maxHeight = null
-    if (rect.bottom + 4 + ph <= vh - 8) {
-      top = rect.bottom + 4
-    } else {
-      const above = rect.top - 4 - ph
-      if (above >= 8) {
-        top = above
-      } else {
-        top = 8
-        maxHeight = vh - 16
-      }
-    }
-    let left = rect.left
-    left = Math.max(8, Math.min(left, vw - pw - 8))
-    pos = { top, left, maxHeight }
-  }
-
-  $effect(() => {
-    if (!open) {
-      pos = null
-      removeListeners()
-      return
-    }
-    let cancelled = false
-    pos = null
-    tick().then(() => {
-      if (cancelled || !open) return
-      measure()
-      addListeners()
-    })
-    return () => {
-      cancelled = true
-      removeListeners()
-    }
-  })
 
   function formatShortcut(s) {
     if (!s) return ''
     return Array.isArray(s) ? s.join(' / ') : String(s)
   }
+
+  function onSelect(details) {
+    const item = items.find((it, i) => !it.separator && itemValue(it, i) === details.value)
+    item?.run?.()
+  }
 </script>
 
-<svelte:window on:click={onWindowClick} on:keydown={onWindowKey} />
-
-<div class="menu" bind:this={triggerEl}>
-  <button
-    class="menu-trigger"
-    type="button"
-    aria-haspopup="menu"
-    aria-expanded={open}
+<Menu
+  {open}
+  onOpenChange={({ open: next }) => { open = next }}
+  onSelect={onSelect}
+  positioning={{
+    placement: 'bottom-start',
+    gutter: 4,
+    flip: true,
+    slide: true,
+    overflowPadding: 8,
+    fitViewport: true,
+  }}
+>
+  <Menu.Trigger
+    class="menu-trigger btn btn-sm preset-tonal gap-1 text-surface-950-50"
     data-testid={testId}
-    on:click={toggle}
-    on:keydown={handleKey}
   >
     {#if icon}<Icon name={icon} size={16} />{/if}
     <span class="menu-trigger-label">{label}</span>
     <Icon name="menu-down" size={14} />
-  </button>
+  </Menu.Trigger>
 
   {#if open}
-    <div
-      class="menu-popover"
-      role="menu"
-      bind:this={popoverEl}
-      style="position: fixed; top: {pos ? pos.top + 'px' : '0px'}; left: {pos ? pos.left + 'px' : '0px'}; z-index: 900; visibility: {pos ? 'visible' : 'hidden'}; {pos && pos.maxHeight ? 'max-height: ' + pos.maxHeight + 'px; overflow-y: auto;' : ''}"
+  <Menu.Positioner>
+    <Menu.Content
+      class="menu-popover z-[100] flex max-h-[var(--available-height)] min-w-[200px] max-w-[calc(100vw-16px)] flex-col gap-0.5 overflow-y-auto rounded-container p-1 preset-filled-surface-100-900 shadow-lg"
     >
       {#each items as item, i (i)}
         {#if item.separator}
-          <hr class="menu-sep" />
+          <Menu.Separator class="menu-sep my-1 border-t border-surface-200-800" />
         {:else}
-          <button
-            class="menu-item"
-            class:active={item.checked}
-            data-checked={item.checked}
-            type="button"
-            role="menuitem"
+          <Menu.Item
+            value={itemValue(item, i)}
+            disabled={!!item.disabled}
+            data-checked={!!item.checked}
             data-testid={item.testId || (item.id ? 'action-' + item.id : undefined)}
-            disabled={item.disabled}
-            on:click={(e) => { e.stopPropagation(); item.run?.(); close() }}
+            class={`menu-item gap-2 rounded-base px-2 py-1 text-left text-sm hover:preset-tonal data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 data-[highlighted]:preset-tonal ${item.checked ? 'active preset-tonal-primary' : ''}`}
           >
             {#if item.icon}
-              <span class="menu-item-icon"><Icon name={item.icon} size={16} /></span>
+              <span class="menu-item-icon inline-flex items-center"><Icon name={item.icon} size={16} /></span>
             {/if}
-            <span class="menu-item-label">{item.label}</span>
+            <span class="menu-item-label flex-1">{item.label}</span>
             {#if item.checked}
               <span class="menu-item-check">✓</span>
             {/if}
             {#if item.shortcut && item.shortcut.length}
-              <span class="menu-item-shortcut">{formatShortcut(item.shortcut)}</span>
+              <span class="menu-item-shortcut ml-3 whitespace-nowrap text-xs opacity-70">{formatShortcut(item.shortcut)}</span>
             {/if}
-          </button>
+          </Menu.Item>
         {/if}
       {/each}
-    </div>
+    </Menu.Content>
+  </Menu.Positioner>
   {/if}
-</div>
-
-<style>
-  .menu { display: inline-block; }
-  .menu-trigger { display: inline-flex; align-items: center; gap: 0.35rem; height: 32px; padding: 0 0.6rem; border: 1px solid var(--app-border); border-radius: 4px; background: var(--app-bg); color: var(--app-fg); cursor: pointer; font-size: 0.85rem; }
-  .menu-popover { display: flex; flex-direction: column; gap: 0.15rem; min-width: 200px; max-width: calc(100vw - 16px); padding: 0.4rem; border: 1px solid var(--app-border); border-radius: 6px; background: var(--app-toolbar-bg); box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
-  .menu-item { display: flex; align-items: center; gap: 0.5rem; width: 100%; height: auto; padding: 0.35rem 0.5rem; border: none; border-radius: 4px; background: transparent; color: var(--app-fg); cursor: pointer; font-size: 0.85rem; text-align: left; }
-  .menu-item:hover { background: var(--app-bg); }
-  .menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
-  .menu-item-label { flex: 1 1 auto; }
-  .menu-item-shortcut { font-size: 0.75rem; color: var(--app-fg); opacity: 0.7; white-space: nowrap; margin-left: 0.75rem; }
-  .menu-item-check { margin-left: 0.5rem; }
-  .menu-item-icon { display: inline-flex; align-items: center; }
-  .menu-sep { border: none; border-top: 1px solid var(--app-border); margin: 0.25rem 0; }
-</style>
+</Menu>
