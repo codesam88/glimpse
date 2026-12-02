@@ -80,8 +80,15 @@ Phase 2 — dialogs (settings/comment/insert) → Skeleton Dialog
 Phase 3 — sidebar tabs, icon buttons, inputs, comment cards, banners.
 
 Phase 4 — delete dead CSS (`app.css` chrome rules, Menu.svelte,
-`themes.js` if presets fully replace it — see §7 open decisions) and
+`themes.js` if presets fully replace it — see §6 decisions) and
 confirm no orphaned vars/tokens.
+
+Status 2026-12-02: Phase 0 DONE (commit `0cf974b`, e2e ALL GREEN incl.
+new theme/dark-toggle/heading pins). One deviation handled in-phase:
+Tailwind preflight flattens UA content typography that app.css never
+defined, so a TEMP `#rendered`-scoped UA guard + e2e heading pin hold
+the reading view until preset typography lands in Phase 3 (guard says
+DELETE in Phase 3). `html` background is now preset-derived — accepted.
 
 Rejected alternatives: shadcn-svelte vendored subset (theming would still
 be ours — contradicts the purpose); Skeleton v3 line (no Menu/Dialog);
