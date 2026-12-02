@@ -76,6 +76,13 @@ menu/popover checks must pass unchanged).
 
 Phase 2 — dialogs (settings/comment/insert) → Skeleton Dialog
 (portal + focus trap + proper Escape; keep dialog copy/behavior identical).
+DONE 2026-12-02: comment dialog (add/reply/insert) + settings dialog on
+installed `Dialog`/`Portal`/`Dialog.Backdrop/Positioner/Content/Title/
+CloseTrigger` (root-only imports; no `Dialog.Root`, Backdrop not Overlay).
+Controlled via existing state, closes through existing paths,
+`initialFocusEl` pins the textarea; only dead `.settings-modal` label/h3
+rules removed (fullscreen viewer keeps `.diagram-modal*`). New e2e:
+focus-on-open + Tab-trap laws (mutation-checked).
 
 Phase 3 — sidebar tabs, icon buttons, inputs, comment cards, banners.
 
