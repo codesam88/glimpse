@@ -163,7 +163,7 @@ export async function renderDiagrams(root) {
     ph.dataset.rendered = '1'
     if (!isDiagramTypeEnabled(normalizeDiagramType(lang))) {
       renderDisabledDiagram(ph, code)
-      return
+      continue
     }
     if (diagramCache.has(key)) {
       ph.innerHTML = diagramCache.get(key)
