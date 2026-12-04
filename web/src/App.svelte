@@ -130,6 +130,9 @@
     const baseDir = currentPath ? dirname(currentPath) : ''
     const h = hashText(source)
     if (h === lastHash && html) return
+    // A re-render replaces every node under #rendered, detaching the block the
+    // preview snapshot points at. Keep the fallback valid for the live DOM only.
+    previewBlockSnapshot = null
     const anchor = scrollMode === 'anchor' ? captureAnchor() : null
     userScrolledDuringFill = false
     lastHash = h
@@ -496,6 +499,8 @@
           t = await r.text()
         } else throw e
       }
+      // Any document switch invalidates the previous document's block node.
+      previewBlockSnapshot = null
       currentPath = path
       text = t
       lastHash = ''
@@ -681,6 +686,10 @@
     dirty = true
     scheduleAutosave()
     pushUndo(prev, newText)
+    // The transform just re-rendered the preview, so the snapshotted node is
+    // detached. A later Accept/reject sel with no live selection must ask for
+    // a selection instead of widening the stale block to the end of the file.
+    previewBlockSnapshot = null
   }
 
   async function setReviewText(newText) {

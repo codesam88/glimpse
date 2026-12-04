@@ -766,6 +766,118 @@ await page.waitForTimeout(1200)
 const acceptSelText = (await page.locator('#rendered').textContent()) || ''
 check('Accept sel applies to the rendered selection', !acceptSelText.includes('gone') && acceptSelText.includes('alpha') && acceptSelText.includes('omega'), acceptSelText.trim())
 
+// SNAPSHOT-STALE-01: a successful Accept sel re-renders `{@html html}` and
+// detaches the previously snapshotted block node. The snapshot must be
+// invalidated, otherwise a later Accept sel with no live selection falls back
+// to the dead node, blockSourceRange widens the chunk to "old line → EOF",
+// and the file tail is silently accepted and autosaved.
+// An earlier settings test toggled Autosave off; turn it back on so `dirty`
+// clears after the legitimate first transform (browser mode never hits disk).
+await page.locator('[data-testid="menu-file"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('[data-testid="action-file.settings"]').click()
+await page.waitForSelector('.settings-modal', { state: 'visible', timeout: 5000 })
+const autosaveBox = page.locator('.settings-modal input[type="checkbox"]').first()
+if (!(await autosaveBox.isChecked())) await autosaveBox.click()
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+const keydownAcceptSel = () =>
+  page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', ctrlKey: true, altKey: true, bubbles: true })))
+const selectPreviewText = (needle) =>
+  page.evaluate((needle) => {
+    const root = document.querySelector('#rendered')
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = tw.nextNode())) {
+      const idx = node.textContent.indexOf(needle)
+      if (idx >= 0) {
+        const r = document.createRange()
+        r.setStart(node, idx)
+        r.setEnd(node, idx + needle.length)
+        const s = window.getSelection()
+        s.removeAllRanges()
+        s.addRange(r)
+        return true
+      }
+    }
+    return false
+  }, needle)
+const statusText = async () =>
+  (await page.locator('.status').count()) > 0 ? ((await page.locator('.status').first().textContent()) || '') : ''
+
+const stalePath = _join(reviewDir, 'snapshot-stale.md')
+const staleDoc = '# A\n\np1 {--x--}\n\n{>>c1<<}\n\n{>>c2<<}\n\np2 {--old--}\n'
+_ws(stalePath, staleDoc)
+await page.locator('input[type=file]').setInputFiles(stalePath)
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForTimeout(800)
+// Register the snapshot exactly as a real preview mouseup would.
+const staleSelected = await selectPreviewText('p1')
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForTimeout(200)
+await keydownAcceptSel()
+await page.waitForTimeout(3000) // let the first (legitimate) autosave settle
+const staleAfterFirst = await page.evaluate(() => window.getSourceText())
+const staleDirtyFirst = await page.locator('.dirty').count()
+check(
+  'snapshot pin: first Accept sel applies to the selected block',
+  staleSelected && !staleAfterFirst.includes('{--x--}') && staleAfterFirst.includes('{>>c1<<}') && staleAfterFirst.includes('{>>c2<<}') && staleAfterFirst.includes('{--old--}') && staleDirtyFirst === 0,
+  `selected=${staleSelected} dirty=${staleDirtyFirst} source=${JSON.stringify(staleAfterFirst)}`,
+)
+// Collapse the selection without a preview mouseup (which would re-snapshot);
+// there is no live selection left, only the dead snapshotted node.
+const staleRanges = await page.evaluate(() => {
+  window.getSelection().removeAllRanges()
+  return window.getSelection().rangeCount
+})
+await keydownAcceptSel()
+await page.waitForTimeout(700)
+const staleAfterSecond = await page.evaluate(() => window.getSourceText())
+const staleStatus = await statusText()
+const staleDirtySecond = await page.locator('.dirty').count()
+check(
+  'snapshot pin: second Accept sel with no live selection never touches the document',
+  staleRanges === 0 && staleAfterSecond === staleAfterFirst && staleDirtySecond === 0 && /select text in the preview first/.test(staleStatus),
+  `ranges=${staleRanges} dirty=${staleDirtySecond} status=${JSON.stringify(staleStatus)} source=${JSON.stringify(staleAfterSecond)}`,
+)
+await page.waitForTimeout(3000) // a fixed run stays clean past the autosave window
+const staleSettled = await page.evaluate(() => window.getSourceText())
+check(
+  'snapshot pin: document remains untouched past the autosave window',
+  staleSettled === staleAfterFirst,
+  JSON.stringify(staleSettled),
+)
+
+// Cross-document: a snapshot taken in file A must not leak into file B when
+// the document switches (loadText/openPath must invalidate it).
+const leakA = _join(reviewDir, 'snapshot-leak-a.md')
+const leakB = _join(reviewDir, 'snapshot-leak-b.md')
+_ws(leakA, '# Leak A\n\npara a\n')
+const leakBDoc = '# Leak B\n\n{>>keep<<}\n\n{--kept--}\n'
+_ws(leakB, leakBDoc)
+await page.locator('input[type=file]').setInputFiles(leakA)
+await page.waitForTimeout(800)
+const leakSelected = await selectPreviewText('para a')
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForTimeout(200)
+await page.locator('input[type=file]').setInputFiles(leakB)
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForTimeout(900)
+const leakBefore = await page.evaluate(() => window.getSourceText())
+await page.evaluate(() => window.getSelection().removeAllRanges())
+await keydownAcceptSel()
+await page.waitForTimeout(700)
+const leakAfter = await page.evaluate(() => window.getSourceText())
+const leakStatus = await statusText()
+check(
+  'snapshot pin: invalidated on document switch (no cross-file overwrite)',
+  leakSelected && leakAfter === leakBefore && leakAfter.includes('{>>keep<<}') && leakAfter.includes('{--kept--}') && /select text in the preview first/.test(leakStatus),
+  `selected=${leakSelected} status=${JSON.stringify(leakStatus)} source=${JSON.stringify(leakAfter)}`,
+)
+await page.waitForTimeout(3000) // a fixed run stays clean past the autosave window
+const leakSettled = await page.evaluate(() => window.getSourceText())
+check('snapshot pin: switched-to document stays untouched past autosave', leakSettled === leakBDoc, JSON.stringify(leakSettled))
+
 try { rmSync(reviewDir, { recursive: true, force: true }) } catch {}
 
 
