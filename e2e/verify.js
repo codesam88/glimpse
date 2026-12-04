@@ -40,6 +40,27 @@ check('no foreignObject in diagrams', foreignObjects === 0, `${foreignObjects}`)
 const sidebar = await page.locator('[data-testid="sidebar"]').count()
 check('sidebar present', sidebar === 1)
 
+// Reader contract: the editor pane and CodeMirror are gone for good.
+const readerDom = await page.evaluate(() => ({
+  editorPanes: document.querySelectorAll('.editor-pane').length,
+  cmEditors: document.querySelectorAll('.cm-editor').length,
+}))
+check('reader has no editor pane or CodeMirror DOM', readerDom.editorPanes === 0 && readerDom.cmEditors === 0, JSON.stringify(readerDom))
+const retiredBindings = await page.evaluate(() => {
+  const b = typeof window.getKeybindings === 'function' ? window.getKeybindings() : null
+  return b ? Object.keys(b).filter((k) => k === 'view.toggleSplit' || k === 'view.split') : ['no getKeybindings']
+})
+check('no split-view keybinding is registered', retiredBindings.length === 0, JSON.stringify(retiredBindings))
+// The retired Ctrl+P chord must be inert: a synthetic keydown never opens an
+// editor and changes no layout.
+await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', code: 'KeyP', ctrlKey: true, bubbles: true })))
+await page.waitForTimeout(300)
+const afterRetiredKey = await page.evaluate(() => ({
+  cmEditors: document.querySelectorAll('.cm-editor').length,
+  editorPanes: document.querySelectorAll('.editor-pane').length,
+}))
+check('retired split-view keybinding is inert', afterRetiredKey.cmEditors === 0 && afterRetiredKey.editorPanes === 0, JSON.stringify(afterRetiredKey))
+
 // Phase 3: Skeleton Tabs keyboard navigation across the two sidebar tabs.
 // Focus starts on the selected Outline tab; ArrowRight moves focus only
 // (activationMode="manual"), Enter activates the Comments tab.
@@ -214,15 +235,15 @@ check(
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
 
-// View menu composition + ordering.
+// View menu composition + ordering (reader-only: no Split view item).
 await page.locator('[data-testid="menu-view"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
 const viewPop = page.locator('.menu-popover').first()
 const viewLabels = await viewPop.evaluate((el) => [...el.querySelectorAll('.menu-item-label')].map((n) => n.textContent.trim()))
-const iSplit = viewLabels.findIndex((l) => l.startsWith('Split view'))
 const iEmbed = viewLabels.findIndex((l) => l.startsWith('Embed linked markdown'))
 const iMermaid = viewLabels.findIndex((l) => l === 'Mermaid')
-check('View menu order: Split view < Embed linked markdown < Mermaid', iSplit >= 0 && iEmbed >= 0 && iMermaid >= 0 && iSplit < iEmbed && iEmbed < iMermaid, viewLabels.join(', '))
+check('View menu has no Split view item', !viewLabels.some((l) => l.startsWith('Split view')), viewLabels.join(', '))
+check('View menu order: Embed linked markdown < Mermaid', iEmbed >= 0 && iMermaid >= 0 && iEmbed < iMermaid, viewLabels.join(', '))
 check('View menu has no global "Diagrams: on/off" item', !viewLabels.some((l) => /^Diagrams: (on|off)$/.test(l)), viewLabels.join(', '))
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
@@ -494,7 +515,8 @@ check('nested: parent excerpt excludes inner reply', parentText.includes('out') 
 const replyCards = page.locator('.comment-card.reply').filter({ hasText: 'inner reply' })
 check('nested: reply card exists', await replyCards.count() > 0, '')
 
-// Context routing, preview case: no editor focus -> mode engages.
+// Context routing, preview case: clicking the rendered view keeps the mode
+// engaged so the next selection applies it.
 await page.locator('#rendered').click({ position: { x: 5, y: 5 } })
 await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForSelector('.mode-badge', { timeout: 5000 })
@@ -615,23 +637,43 @@ await page.waitForTimeout(200)
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
 
-// Context routing, editor case: switch to split view.
-// (best-effort: open View menu and toggle split)
-// switch to split view via View menu item
-await page.locator('[data-testid="menu-view"]').click()
+// Menu-driven preview marking: the rendered view is the only marking surface,
+// so Review > Highlight must enter preview mode and a preview selection must
+// write CriticMarkup to the source (no editor, no dead-end).
+await page.locator('[data-testid="menu-review"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
-await page.locator('[data-testid="action-view.toggleSplit"]').click().catch(() => {})
-await page.waitForTimeout(1000)
-// click into editor
-const cm = page.locator('.cm-editor')
-await cm.click().catch(() => {})
+await page.locator('.menu-popover [data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(300)
-await page.locator('[data-testid="action-review.highlight"]').click()
-await page.waitForTimeout(500)
-const badgeAfterEditor = await page.locator('.mode-badge').isVisible().catch(() => false)
-const cmText = await page.locator('.cm-content').textContent().catch(() => '')
-check('editor case does not engage preview mode', !badgeAfterEditor, `badge=${badgeAfterEditor}`)
-check('editor case wraps selection in editor', (cmText || '').includes('{=='), `hasMark=${(cmText||'').includes('{==')}`)
+const badgeFromMenu = await page.locator('.mode-badge').isVisible().catch(() => false)
+check('Review menu enters preview marking mode', badgeFromMenu, `badge=${badgeFromMenu}`)
+await page.evaluate(() => {
+  const root = document.querySelector('#rendered')
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let node
+  while ((node = tw.nextNode())) {
+    const idx = node.textContent.indexOf('delta')
+    if (idx >= 0) {
+      const r = document.createRange()
+      r.setStart(node, idx)
+      r.setEnd(node, idx + 5)
+      const sel = window.getSelection()
+      sel.removeAllRanges()
+      sel.addRange(r)
+      break
+    }
+  }
+})
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForTimeout(2000)
+const deltaMarked = await page.evaluate(() =>
+  [...document.querySelectorAll('#rendered mark')].some((el) => (el.textContent || '').includes('delta')),
+)
+const badgeGoneAfterMenu = !(await page.locator('.mode-badge').isVisible().catch(() => false))
+check(
+  'preview selection via menu writes a mark and clears mode',
+  deltaMarked && badgeGoneAfterMenu,
+  `marked=${deltaMarked} badgeGone=${badgeGoneAfterMenu}`,
+)
 
 // Obsidian edit via context menu
 const obsCard = page.locator('.comment-card').filter({ hasText: 'obsidian note' }).first()
@@ -649,13 +691,13 @@ if (await editBtn.isVisible().catch(() => false)) {
 const srcAll = await page.locator('body').textContent()
 check('obsidian edit updates source', (srcAll || '').includes('obsidian edited'), '')
 
-// Insert by selection: fresh doc, preview-focused (not editor), select a word,
+// Insert by selection: fresh doc, focus the preview, select a word,
 // no dialog, ++word++ appears in the source/preview.
 const insertSelPath = _join(reviewDir, 'insert-sel.md')
 _ws(insertSelPath, '# Insert sel\n\nalpha beta gamma\n')
 await page.locator('input[type=file]').setInputFiles(insertSelPath)
 await page.waitForTimeout(800)
-await page.locator('#rendered p').first().click() // defocus editor: preview case
+await page.locator('#rendered p').first().click() // focus the preview
 await page.waitForTimeout(200)
 await page.locator('[data-testid="action-review.insert"]').click()
 await page.waitForTimeout(200)
@@ -681,6 +723,22 @@ await page.waitForTimeout(1200)
 const insertSelNoDialog = !(await page.locator('.dialog-backdrop').first().isVisible().catch(() => false))
 const insertSelText = (await page.locator('#rendered').textContent()) || ''
 check('insert mode by selection wraps ++beta++ without dialog', insertSelNoDialog && insertSelText.includes('++beta++'), `noDialog=${insertSelNoDialog} text=${insertSelText.includes('++beta++')}`)
+
+// Accept sel works from the rendered view: select a block, then Review >
+// Accept sel. It must not dead-end now that the editor is gone.
+const acceptSelPath = _join(reviewDir, 'accept-sel.md')
+_ws(acceptSelPath, '# Accept sel\n\nalpha {--gone--} omega\n')
+await page.locator('input[type=file]').setInputFiles(acceptSelPath)
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForTimeout(800)
+await page.locator('#rendered p').first().click()
+await page.waitForTimeout(200)
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover [data-testid="action-review.acceptSel"]').click()
+await page.waitForTimeout(1200)
+const acceptSelText = (await page.locator('#rendered').textContent()) || ''
+check('Accept sel applies to the rendered selection', !acceptSelText.includes('gone') && acceptSelText.includes('alpha') && acceptSelText.includes('omega'), acceptSelText.trim())
 
 try { rmSync(reviewDir, { recursive: true, force: true }) } catch {}
 

@@ -14,8 +14,6 @@ const META = {
   'zoom.out': { label: 'Zoom out', icon: 'plus' },
   'zoom.reset': { label: 'Reset zoom', icon: 'refresh' },
 
-  'view.toggleSplit': { label: 'Split view', icon: 'split' },
-  'view.split': { label: 'Split view', icon: 'split' },
   'sidebar.toggle': { label: 'Toggle sidebar', icon: 'chevron-right' },
   'sidebar.tabOutline': { label: 'Outline tab', icon: 'chevron-right' },
   'sidebar.tabComments': { label: 'Comments tab', icon: 'comment' },

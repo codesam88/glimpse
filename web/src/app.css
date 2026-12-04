@@ -41,16 +41,6 @@ body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: var(-
 * { box-sizing: border-box; }
 a { color: var(--color-primary-600-400); }
 
-/* CodeMirror chrome follows the active preset in both modes. Selectors are
-   one class more specific than CodeMirror's base theme so they win. */
-.editor-pane .cm-editor .cm-gutters { background: var(--color-surface-100-900); color: var(--color-surface-600-400); border-color: var(--color-surface-200-800); }
-.editor-pane .cm-editor .cm-activeLineGutter { background: var(--color-surface-200-800); }
-.editor-pane .cm-editor .cm-activeLine { background: var(--color-surface-100-900); }
-.editor-pane .cm-editor .cm-cursor,
-.editor-pane .cm-editor .cm-dropCursor { border-left-color: var(--color-primary-500); }
-.editor-pane .cm-editor .cm-selectionLayer .cm-selectionBackground { background: var(--color-primary-200-800); }
-.editor-pane .cm-editor.cm-focused .cm-selectionLayer .cm-selectionBackground { background: var(--color-primary-300-700); }
-
 /* CriticMarkup (markdown-it-critic). Paired preset tokens give every preset
    a legible light *and* dark treatment with no mode-specific rules. */
 .rendered ins {

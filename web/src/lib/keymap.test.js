@@ -57,7 +57,14 @@ describe('keymap laws', () => {
     const defs = getDefaults()
     const merged = mergeBindings(defs, { 'zoom.in': ['Ctrl+q'] })
     expect(merged['zoom.out']).toEqual(defs['zoom.out'])
-    expect(merged['view.toggleSplit']).toEqual(defs['view.toggleSplit'])
+    expect(merged['sidebar.toggle']).toEqual(defs['sidebar.toggle'])
+  })
+
+  it('reader contract: the retired split-view binding is gone', () => {
+    // Ctrl+P used to toggle the CodeMirror split view; the reader is
+    // preview-only, so no default action may claim that chord.
+    expect(findAction(getDefaults(), { key: 'p', ctrlKey: true })).toBe(null)
+    expect(getDefaults()['view.toggleSplit']).toBe(undefined)
   })
 
   it('override law: garbage merge never throws and yields valid shape', () => {

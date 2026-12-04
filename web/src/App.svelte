@@ -1,13 +1,10 @@
 <script>
   import { onMount, onDestroy, tick } from 'svelte'
-  import CodeMirror from 'svelte-codemirror-editor'
-  import { markdown } from '@codemirror/lang-markdown'
   import { createMarkdown } from './lib/markdown.js'
-  import { EditorView } from '@codemirror/view'
   import { sanitizeHtml, renderDiagrams, setDiagramTypeEnabled } from './lib/diagrams.js'
   import { setIncludeEmbedMode, setShowCriticComments, setShowObsidianComments, setShowHtmlComments } from './lib/markdown.js'
   import { PRESETS, PRESET_LABELS, DEFAULT_PRESET, normalizePreset, isLegacyDarkTheme, applyAppearance } from './lib/appearance.js'
-  import { transformCriticMarkup, wrapWithMarkers } from './lib/reviewTransforms.js'
+  import { transformCriticMarkup } from './lib/reviewTransforms.js'
   // transclude runtime uses fillIncludes (no text expansion)
   import { replaceOuterContent, removeOuter, insertReplyInside, parseCommentTree, ownCommentText, findCommentNodeAtOffset, findOuterAt, flattenComments, replaceObsidianAt, removeObsidianAt } from './lib/comments.js'
   import { getDefaults, findAction, mergeBindings } from './lib/keymap.js'
@@ -65,29 +62,21 @@
   let lastHash = ''
   let storeHandle = null
 
-  // editor state
+  // document state
   let text = ''
   let dirty = false
-  let loadingFile = true
-  let editorView = null
-  let editorFocusSnapshot = false
-  let mdLang = null
-  let extensions = []
 
-  // panes / view mode
-  let viewMode = 'preview'
-  let leftPct = 50
-  let splitEl = null
+  // preview pane
   let previewEl = null
-  let editorPaneEl = null
-  let previewPaneEl = null
+  // Last block touched in the rendered view. Accept/reject-selection consumes
+  // this when the menu click has already collapsed the live selection.
+  let previewBlockSnapshot = null
 
   // disk conflict guard
   let conflict = null
   let ignoredDiskHash = null
   let externalChange = null
   // scroll sync
-  let syncUntil = 0
   let programmaticScroll = false
   let userScrolledDuringFill = false
   let resizeObserver = null
@@ -99,10 +88,6 @@
   // the layout already moved.
   let restAnchor = null
   let restAnchorTimer = null
-  let editorRafId = null
-  let previewRafId = null
-  let editorScrollListenerAttached = false
-  let previewDebounce = null
 
   // save echo suppression
   let saving = false
@@ -182,21 +167,6 @@
   function parentOf(p) { return p.replace(/[\\/][^\\/]*$/, '') }
   function baseOf(p) { const parts = p.split(/[\\/]/); return parts[parts.length - 1] }
 
-  function schedulePreview(source) {
-    clearTimeout(previewDebounce)
-    previewDebounce = setTimeout(() => {
-      loadText(source)
-    }, 350)
-  }
-
-  function onEditorChange(value) {
-    if (loadingFile) return
-    text = value
-    dirty = true
-    scheduleAutosave()
-    schedulePreview(value)
-  }
-
   // scroll sync helpers
   function getPreviewTopSourceLine() {
     if (!previewEl) return null
@@ -250,48 +220,6 @@
     restAnchorTimer = setTimeout(() => {
       if (!programmaticScroll) restAnchor = captureAnchor()
     }, 150)
-  }
-
-  function syncEditorToPreview() {
-    if (!editorView || !previewEl) return
-    const lineNo = editorView.state.doc.lineAt(editorView.viewport.from).number // 1-based
-    const srcLine = lineNo - 1 // 0-based
-    const els = Array.from(previewEl.querySelectorAll('[data-source-line]')).filter((el) => !el.closest('.include-root'))
-    if (!els.length) return
-    // find bracketing
-    let lower = null, upper = null
-    for (const el of els) {
-      const sl = parseInt(el.getAttribute('data-source-line'), 10)
-      if (isNaN(sl)) continue
-      if (sl <= srcLine) lower = el
-      if (sl >= srcLine && (upper === null || sl < parseInt(upper.getAttribute('data-source-line'), 10))) {
-        if (sl >= srcLine) { upper = el; break }
-      }
-    }
-    if (!lower && els.length) lower = els[0]
-    if (!upper) upper = lower
-    if (!lower) return
-    const lowerSl = parseInt(lower.getAttribute('data-source-line'), 10) || 0
-    const upperSl = parseInt(upper.getAttribute('data-source-line'), 10) || lowerSl
-    const lowerTop = lower.offsetTop
-    const upperTop = upper.offsetTop
-    let target = lowerTop
-    if (upperSl > lowerSl) {
-      const ratio = (srcLine - lowerSl) / (upperSl - lowerSl)
-      target = lowerTop + ratio * (upperTop - lowerTop)
-    }
-    syncUntil = performance.now() + 80
-    previewEl.scrollTop = Math.max(0, target - 8)
-  }
-
-  function syncPreviewToEditor() {
-    if (!editorView || !previewEl) return
-    const info = getPreviewTopSourceLine()
-    if (!info || isNaN(info.line)) return
-    const targetLineNo = Math.min(editorView.state.doc.lines, Math.max(1, info.line + 1))
-    const line = editorView.state.doc.line(targetLineNo)
-    syncUntil = performance.now() + 80
-    editorView.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: 'start' }) })
   }
 
   // sidebar helpers
@@ -467,24 +395,9 @@
     activeCommentId = item.id
   }
 
-  function handleEditorScroll() {
-    if (performance.now() < syncUntil) return
-    if (editorRafId) cancelAnimationFrame(editorRafId)
-    editorRafId = requestAnimationFrame(() => {
-      editorRafId = null
-      syncEditorToPreview()
-    })
-  }
-
   function handlePreviewScroll() {
     if (!programmaticScroll) { userScrolledDuringFill = true; noteRestAnchor() }
     updateSidebarActive()
-    if (performance.now() < syncUntil) return
-    if (previewRafId) cancelAnimationFrame(previewRafId)
-    previewRafId = requestAnimationFrame(() => {
-      previewRafId = null
-      syncPreviewToEditor()
-    })
   }
 
   async function watchIncluded() {
@@ -540,16 +453,12 @@
               return
             }
             const prevScroll = previewEl ? previewEl.scrollTop : 0
-            const prevEditorScroll = editorView ? editorView.scrollDOM.scrollTop : 0
-            loadingFile = true
             text = newText
             await loadText(newText)
-            loadingFile = false
             dirty = false
             await tick()
             requestAnimationFrame(() => {
               if (previewEl) previewEl.scrollTop = prevScroll
-              if (editorView) editorView.scrollDOM.scrollTop = prevEditorScroll
             })
           } catch (e) { console.warn(e) }
         }, 300)
@@ -577,7 +486,6 @@
     loading = true
     error = ''
     const anchor = preserveScroll ? captureAnchor() : null
-    const prevEditorScroll = preserveScroll ? (editorView ? editorView.scrollDOM.scrollTop : 0) : 0
     try {
       let t
       try { t = await readPath(path) }
@@ -588,19 +496,16 @@
           t = await r.text()
         } else throw e
       }
-      loadingFile = true
       currentPath = path
       text = t
       lastHash = ''
       await loadText(t, preserveScroll ? 'none' : 'top')
-      loadingFile = false
       dirty = false
       lastSavedHash = null
       if (preserveScroll) {
         await tick()
         requestAnimationFrame(() => {
           if (anchor) restoreAnchor(anchor)
-          if (editorView) editorView.scrollDOM.scrollTop = prevEditorScroll
         })
       }
       await watchParent(path)
@@ -626,7 +531,6 @@
       lastHash = ''
       return false
     } finally {
-      loadingFile = false
       loading = false
     }
   }
@@ -639,17 +543,14 @@
       currentPath = 'fixture.md'
       if (!r.ok) throw new Error('fixture not found (' + r.status + ')')
       const t = await r.text()
-      loadingFile = true
       text = t
       lastHash = ''
       await loadText(t, 'top')
-      loadingFile = false
       navHistory = ['fixture.md']
       navIndex = 0
     } catch (e) {
       error = String(e)
     } finally {
-      loadingFile = false
       loading = false
     }
   }
@@ -662,17 +563,14 @@
       currentPath = 'fixture-review.md'
       if (!r.ok) throw new Error('review fixture not found (' + r.status + ')')
       const t = await r.text()
-      loadingFile = true
       text = t
       lastHash = ''
       await loadText(t, 'top')
-      loadingFile = false
       navHistory = ['fixture-review.md']
       navIndex = 0
     } catch (e) {
       error = String(e)
     } finally {
-      loadingFile = false
       loading = false
     }
   }
@@ -684,12 +582,10 @@
     error = ''
     try {
       const t = await f.text()
-      loadingFile = true
       text = t
       currentPath = f.name
       lastHash = ''
       await loadText(t, 'top')
-      loadingFile = false
       dirty = false
       const p = f.name
       if (navHistory.length === 0 || navHistory[navHistory.length - 1] !== p) {
@@ -704,7 +600,6 @@
     } catch (err) {
       error = String(err)
     } finally {
-      loadingFile = false
       loading = false
     }
   }
@@ -780,11 +675,9 @@
   async function applyTransformedText(newText) {
     if (newText === text) return
     const prev = text
-    loadingFile = true
     text = newText
     lastHash = ''
     await loadText(newText)
-    loadingFile = false
     dirty = true
     scheduleAutosave()
     pushUndo(prev, newText)
@@ -792,11 +685,9 @@
 
   async function setReviewText(newText) {
     if (newText === text) return
-    loadingFile = true
     text = newText
     lastHash = ''
     await loadText(newText)
-    loadingFile = false
     dirty = true
     scheduleAutosave()
   }
@@ -819,51 +710,35 @@
     undoing = false
   }
 
-  async function wrapSelection(kind) {
-    if (!editorView) { showStatus('select text in the editor first'); return }
-    const sel = editorView.state.selection.main
-    const selected = editorView.state.sliceDoc(sel.from, sel.to)
-    if (!selected.length && sel.from === 0 && sel.to === 0) {
-      showStatus('select text in the editor first')
-      return
-    }
-    const prevText = text
-    const replacement = wrapWithMarkers(selected, kind)
-    const placeholder = ({ addition: 'added', deletion: 'removed', highlight: 'highlighted', comment: 'comment' })[kind] || 'text'
-    editorView.dispatch({
-      changes: { from: sel.from, to: sel.to, insert: replacement },
-      selection: selected.length
-        ? { anchor: sel.from + replacement.length }
-        : { anchor: sel.from + (replacement.indexOf(placeholder) >= 0 ? replacement.indexOf(placeholder) : 0), head: sel.from + (replacement.indexOf(placeholder) >= 0 ? replacement.indexOf(placeholder) + placeholder.length : replacement.length) },
-    })
-    await tick()
-    const newText = editorView ? editorView.state.doc.toString() : text
-    if (newText !== text) {
-      text = newText
-      dirty = true
-      scheduleAutosave()
-    }
-    pushUndo(prevText, newText)
+  // Review actions operate on the rendered view only. Accept/reject selection
+  // resolves the current preview selection to its enclosing source block and
+  // transforms that block, so it never dead-ends without an editor.
+  function selectedPreviewBlock() {
+    if (!previewEl) return null
+    const sel = window.getSelection()
+    if (!sel || sel.rangeCount === 0) return null
+    const range = sel.getRangeAt(0)
+    if (!previewEl.contains(range.commonAncestorContainer)) return null
+    const startNode = range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer
+    const endNode = range.endContainer.nodeType === 3 ? range.endContainer.parentElement : range.endContainer
+    const startBlock = startNode ? startNode.closest('[data-source-line]') : null
+    const endBlock = endNode ? endNode.closest('[data-source-line]') : null
+    if (!startBlock || startBlock !== endBlock) return null
+    if (startBlock.closest('.include-root')) return null
+    return startBlock
+  }
+
+  async function applySelectionTransform(kind) {
+    const block = selectedPreviewBlock() || previewBlockSnapshot
+    if (!block) { showStatus('select text in the preview first'); return }
+    const res = await applyBlockEdit(block, (chunk) => transformCriticMarkup(chunk, kind))
+    if (!res.ok) showStatus('no CriticMarkup in selection')
   }
 
   function acceptAll() { applyTransformedText(transformCriticMarkup(text, 'accept')) }
   function rejectAll() { applyTransformedText(transformCriticMarkup(text, 'reject')) }
-  function acceptSelection() {
-    if (!editorView) return
-    const sel = editorView.state.selection.main
-    const selected = editorView.state.sliceDoc(sel.from, sel.to)
-    if (!selected) return
-    const transformed = transformCriticMarkup(selected, 'accept')
-    editorView.dispatch({ changes: { from: sel.from, to: sel.to, insert: transformed } })
-  }
-  function rejectSelection() {
-    if (!editorView) return
-    const sel = editorView.state.selection.main
-    const selected = editorView.state.sliceDoc(sel.from, sel.to)
-    if (!selected) return
-    const transformed = transformCriticMarkup(selected, 'reject')
-    editorView.dispatch({ changes: { from: sel.from, to: sel.to, insert: transformed } })
-  }
+  function acceptSelection() { return applySelectionTransform('accept') }
+  function rejectSelection() { return applySelectionTransform('reject') }
 
   function parseCommentAuthor(raw) {
     const m = String(raw || '').trim().match(/^@([A-Za-z0-9_-]+)[:\s]\s*([\s\S]*)$/)
@@ -881,11 +756,6 @@
   }
   function closeContextMenu() {
     contextMenu = null
-  }
-  function handlePointerDown(e) {
-    const t = e && e.target
-    if (t && typeof t.closest === 'function' && t.closest('.menu-popover')) return
-    editorFocusSnapshot = !!(editorView && editorView.hasFocus)
   }
   function cancelEditComment() {
     editingCommentId = null
@@ -1017,12 +887,6 @@
     }
   }
   function runReviewAction(kind) {
-    const useEditor = viewMode === 'split' && (editorFocusSnapshot || !!(editorView && editorView.hasFocus))
-    if (useEditor) {
-      const wrapKind = kind === 'strike' ? 'deletion' : kind === 'highlight' ? 'highlight' : kind === 'comment' ? 'comment' : 'addition'
-      wrapSelection(wrapKind)
-      return
-    }
     const modeMap = { highlight: 'highlight', strike: 'delete', comment: 'note', insert: 'insert' }
     const nextMode = modeMap[kind]
     if (reviewMode === nextMode) { reviewMode = null; return }
@@ -1180,12 +1044,10 @@
     loading = true
     error = ''
     try {
-      loadingFile = true
       currentPath = resolved
       text = finalSrc
       lastHash = ''
       await loadText(finalSrc, 'top')
-      loadingFile = false
       dirty = false
       lastSavedHash = null
       await watchParent(resolved)
@@ -1207,7 +1069,6 @@
       html = ''
       lastHash = ''
     } finally {
-      loadingFile = false
       loading = false
     }
   }
@@ -1371,6 +1232,7 @@
   }
 
   async function onPreviewMouseUp() {
+    previewBlockSnapshot = selectedPreviewBlock()
     if (!reviewMode || !previewEl) return
     statusMessage = ''
     clearTimeout(statusTimer)
@@ -1592,20 +1454,6 @@
     persist('sidebarTab', tab)
   }
 
-  async function toggleViewMode() {
-    const a = captureAnchor()
-    viewMode = viewMode === 'preview' ? 'split' : 'preview'
-    persist('viewMode', viewMode)
-    await tick()
-    attachEditorScrollListener()
-    requestAnimationFrame(() => {
-      if (editorView) {
-        try { editorView.requestMeasure() } catch (e) { console.warn(e) }
-      }
-      restoreAnchor(a)
-    })
-  }
-
   async function reloadFromDisk() {
     if (!conflict) return
     const a = captureAnchor()
@@ -1614,7 +1462,6 @@
     const wasNav = !!conflict.navigation
     ignoredDiskHash = null
     conflict = null
-    loadingFile = true
     if (targetPath && targetPath !== currentPath) {
       currentPath = targetPath
       await watchParent(targetPath)
@@ -1622,7 +1469,6 @@
     text = newText
     lastHash = ''
     await loadText(newText)
-    loadingFile = false
     dirty = false
     lastSavedHash = null
     requestAnimationFrame(() => restoreAnchor(a))
@@ -1707,39 +1553,8 @@
     requestAnimationFrame(() => restoreAnchor(a))
   }
 
-  function startResize(e) {
-    const startX = e.clientX
-    const startPct = leftPct
-    const containerWidth = splitEl ? splitEl.getBoundingClientRect().width : window.innerWidth
-    function onMove(ev) {
-      const dx = ev.clientX - startX
-      const newPct = startPct + (dx / containerWidth) * 100
-      leftPct = Math.min(85, Math.max(15, newPct))
-    }
-    function onUp() {
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-      persist('paneLeft', leftPct)
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-  }
-
-  function handleReady(view) {
-    editorView = view
-    attachEditorScrollListener()
-  }
-
-  function attachEditorScrollListener() {
-    if (!editorView || editorScrollListenerAttached) return
-    try { editorView.scrollDOM.addEventListener('scroll', handleEditorScroll, { passive: true }) } catch (e) { console.warn(e) }
-    editorScrollListenerAttached = true
-  }
-
   onMount(async () => {
-    window.addEventListener('pointerdown', handlePointerDown, true)
     md = createMarkdown()
-    mdLang = markdown()
     try {
       const params = new URLSearchParams(window.location.search)
       if (params.get('debug') === '1') {
@@ -1800,7 +1615,6 @@
       const tag = (target.tagName || '').toUpperCase()
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
       if (target.isContentEditable) return true
-      if (target.closest && target.closest('.cm-editor')) return true
       return false
     }
 
@@ -1808,8 +1622,6 @@
       'zoom.in': zoomIn,
       'zoom.out': zoomOut,
       'zoom.reset': resetZoom,
-      'view.toggleSplit': toggleViewMode,
-      'view.split': toggleViewMode,
       'sidebar.toggle': toggleSidebar,
       'sidebar.tabOutline': () => setSidebarTab('outline'),
       'sidebar.tabComments': () => setSidebarTab('comments'),
@@ -1839,7 +1651,7 @@
       if (!actionId) return
       const hasMod = e.ctrlKey || e.altKey || e.metaKey || e.shiftKey
       if (!hasMod && isEditable(e.target)) return
-      // app-level undo/redo only when not editing in CodeMirror (CM handles its own)
+      // app-level undo/redo only when focus is not in a form field
       if ((actionId === 'review.undo' || actionId === 'review.redo') && isEditable(e.target)) return
       // always prevent default for bound combos to stop browser actions (print etc.)
       e.preventDefault()
@@ -1879,10 +1691,9 @@
         if (st === 'outline' || st === 'comments') sidebarTab = st
         const so = await store.get('sidebarOpen')
         if (so !== null && so !== undefined) sidebarOpen = !!so
-        const pl = await store.get('paneLeft')
-        if (pl !== null && pl !== undefined) leftPct = Number(pl) || 50
-        const vm = await store.get('viewMode')
-        if (vm === 'preview' || vm === 'split') viewMode = vm
+        // Split view is gone: the reader is always preview-only. Drop the
+        // legacy pane preferences so an old 'split' value cannot resurface.
+        try { await store.delete('viewMode'); await store.delete('paneLeft'); await store.save() } catch (e) { console.warn(e) }
         applyZoom()
       } catch (e) { console.warn(e) }
 
@@ -1933,15 +1744,9 @@
         if (sob) {
           try { sidebarOpen = !!JSON.parse(sob) } catch {}
         }
-        const vmb = localStorage.getItem('viewMode')
-        if (vmb) {
-          try {
-            const v = JSON.parse(vmb)
-            if (v === 'preview' || v === 'split') viewMode = v
-          } catch {
-            if (vmb === 'preview' || vmb === 'split') viewMode = vmb
-          }
-        }
+        // Split view is gone: the reader is always preview-only, so a stored
+        // 'split' preference (and the pane width) is discarded.
+        try { localStorage.removeItem('viewMode'); localStorage.removeItem('paneLeft') } catch {}
       } catch (e) { console.warn(e) }
       applyAppearance({ preset: themePreset, dark: darkMode })
       applyZoom()
@@ -2002,17 +1807,11 @@
   }
 
   onDestroy(() => {
-    window.removeEventListener('pointerdown', handlePointerDown, true)
     if (resizeObserver) { try { resizeObserver.disconnect() } catch {} }
     clearTimeout(restAnchorTimer)
     if (window.__mdv_cleanup_keybindings) { try { window.__mdv_cleanup_keybindings() } catch {} }
     if (unwatch) { try { unwatch() } catch {} }
     clearTimeout(debounceTimer)
-    clearTimeout(previewDebounce)
-    if (editorView) {
-      try { editorView.scrollDOM.removeEventListener('scroll', handleEditorScroll) } catch {}
-    }
-    editorScrollListenerAttached = false
     if (previewEl) {
       try { previewEl.removeEventListener('scroll', handlePreviewScroll) } catch {}
     }
@@ -2050,8 +1849,7 @@
       { id: 'nav.back', label: 'Back', icon: 'arrow-left', shortcut: getAction('nav.back').shortcut, disabled: navIndex <= 0, run: () => registryRunAction('nav.back') },
       { id: 'nav.forward', label: 'Forward', icon: 'arrow-right', shortcut: getAction('nav.forward').shortcut, disabled: navIndex >= navHistory.length - 1, run: () => registryRunAction('nav.forward') },
       { separator: true },
-      { id: 'view.toggleSplit', label: `Split view${viewMode === 'split' ? ' (on)' : ''}`, icon: 'split', shortcut: getAction('view.toggleSplit').shortcut, run: () => registryRunAction('view.toggleSplit') },
-      { label: `Embed linked markdown: ${settings.embedLinkedMarkdown ? 'on' : 'off'}`, icon: 'split', checked: settings.embedLinkedMarkdown, run: () => { patchSettings({ embedLinkedMarkdown: !settings.embedLinkedMarkdown }); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
+      { label: `Embed linked markdown: ${settings.embedLinkedMarkdown ? 'on' : 'off'}`, icon: 'split', checked: settings.embedLinkedMarkdown, run: () => { patchSettings({ embedLinkedMarkdown: !settings.embedLinkedMarkdown }); lastHash = ''; loadText(text) } },
       { separator: true },
       { id: 'view.diagram.mermaid', label: 'Mermaid', icon: 'chart-bar', checked: settings.diagramTypes.mermaid !== false, run: () => toggleDiagramType('mermaid') },
       { id: 'view.diagram.plantuml', label: 'PlantUML', icon: 'chart-bar', checked: settings.diagramTypes.plantuml !== false, run: () => toggleDiagramType('plantuml') },
@@ -2089,9 +1887,9 @@
       { id: 'review.acceptAll', label: 'Accept all', icon: 'plus', shortcut: getAction('review.acceptAll').shortcut, run: () => registryRunAction('review.acceptAll') },
       { id: 'review.rejectAll', label: 'Reject all', icon: 'format-strike', shortcut: getAction('review.rejectAll').shortcut, run: () => registryRunAction('review.rejectAll') },
       { separator: true },
-      { label: `Show CriticMarkup comments`, icon: 'comment', checked: settings.showCriticComments !== false, run: () => { patchSettings({ showCriticComments: !(settings.showCriticComments !== false) }); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
-      { label: `Show Obsidian %% comments`, icon: 'comment', checked: settings.showObsidianComments !== false, run: () => { patchSettings({ showObsidianComments: !(settings.showObsidianComments !== false) }); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
-      { label: `Show HTML comments`, icon: 'comment', checked: settings.showHtmlComments === true, run: () => { patchSettings({ showHtmlComments: !(settings.showHtmlComments === true) }); loadingFile = true; lastHash = ''; loadText(text).then(() => { loadingFile = false }) } },
+      { label: `Show CriticMarkup comments`, icon: 'comment', checked: settings.showCriticComments !== false, run: () => { patchSettings({ showCriticComments: !(settings.showCriticComments !== false) }); lastHash = ''; loadText(text) } },
+      { label: `Show Obsidian %% comments`, icon: 'comment', checked: settings.showObsidianComments !== false, run: () => { patchSettings({ showObsidianComments: !(settings.showObsidianComments !== false) }); lastHash = ''; loadText(text) } },
+      { label: `Show HTML comments`, icon: 'comment', checked: settings.showHtmlComments === true, run: () => { patchSettings({ showHtmlComments: !(settings.showHtmlComments === true) }); lastHash = ''; loadText(text) } },
     ]}
   />
 
@@ -2178,8 +1976,8 @@
       <button
         class="icon-btn btn btn-icon preset-tonal"
         data-testid="action-review.insert"
-        data-tip="Insert markup (editor selection)"
-        aria-label="Insert markup (editor selection)"
+        data-tip="Insert markup (select text in preview)"
+        aria-label="Insert markup (select text in preview)"
         on:click={() => registryRunAction('review.insert')}
       ><Icon name="plus" size={18} /></button>
 
@@ -2243,24 +2041,12 @@
 {#if externalChange}
   <div class="conflict-banner preset-tonal-surface" role="status">
     <span>File changed on disk.</span>
-    <button class="btn btn-sm preset-tonal-surface" on:click={() => { const t = externalChange.diskText; externalChange = null; loadingFile = true; text = t; lastHash = ''; loadText(t).then(() => { loadingFile = false; dirty = false }) }}>Reload</button>
+    <button class="btn btn-sm preset-tonal-surface" on:click={() => { const t = externalChange.diskText; externalChange = null; text = t; lastHash = ''; loadText(t).then(() => { dirty = false }) }}>Reload</button>
   </div>
 {/if}
 
-<div class="split" class:preview-mode={viewMode === 'preview'} bind:this={splitEl} style="grid-template-columns: {viewMode === 'split' ? leftPct + '% 6px 1fr' : '1fr'};">
-  <div class="pane editor-pane" bind:this={editorPaneEl}>
-    <CodeMirror
-      bind:value={text}
-      lang={mdLang}
-      onready={handleReady}
-      onchange={onEditorChange}
-      lineNumbers={true}
-      lineWrapping={true}
-      extensions={extensions}
-    />
-  </div>
-  <div class="divider" on:mousedown={startResize}></div>
-  <div class="pane preview-pane" bind:this={previewPaneEl}>
+<div class="viewer">
+  <div class="pane preview-pane">
     <div class="preview-scroll" bind:this={previewEl} on:scroll={handlePreviewScroll} on:mouseup={onPreviewMouseUp} on:click={handlePreviewClick} class:review-mode={!!reviewMode}>
       <article id="rendered" class="rendered">
         {@html html}
@@ -2566,9 +2352,7 @@
   .status { color: var(--color-surface-950-50); opacity: 0.7; }
   .status.error { color: #b00020; opacity: 1; }
   .dirty { color: #b00020; font-size: 0.8rem; }
-  .split { display: grid; flex: 1 1 auto; min-height: 0; gap: 0; }
-  .split.preview-mode .editor-pane,
-  .split.preview-mode .divider { display: none; }
+  .viewer { display: flex; flex: 1 1 auto; min-height: 0; }
   .conflict-banner { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; border-radius: 4px; }
   .link-error-card { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; border-radius: 4px; }
   :global(.include-header) { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0.5rem; margin-bottom: 0.25rem; background: var(--color-surface-100-900); border-bottom: 1px solid var(--color-surface-200-800); font-size: 0.75rem; color: var(--color-surface-950-50); }
@@ -2576,7 +2360,6 @@
   :global(.include-open) { border: 0; border-radius: var(--radius-base); background: var(--color-surface-200-800); color: var(--color-surface-950-50); cursor: pointer; padding: 0.1rem 0.4rem; font-size: 0.7rem; }
   :global(.heading-flash) { background: rgba(255, 235, 59, 0.45); transition: background 1.2s ease; }
   .pane { overflow: hidden; min-width: 0; min-height: 0; }
-  .editor-pane { height: 100%; min-height: 0; display: flex; flex-direction: column; }
   .preview-pane { height: 100%; min-height: 0; display: flex; flex-direction: row; }
   .preview-scroll { height: 100%; overflow: auto; padding: 0 1rem; position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
   .sidebar { width: 280px; min-width: 280px; max-width: 280px; height: 100%; overflow: hidden; border-left: 1px solid var(--color-surface-200-800); background: var(--color-surface-100-900); color: var(--color-surface-950-50); display: flex; flex-direction: column; }
@@ -2601,7 +2384,6 @@
   .context-menu { position: fixed; z-index: 901; display: flex; flex-direction: column; gap: 0.25rem; min-width: 120px; padding: 0.4rem; border: 1px solid var(--color-surface-200-800); border-radius: 6px; background: var(--color-surface-100-900); box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
   .context-menu button { justify-content: flex-start; }
   .comment-meta { font-size: 0.7rem; opacity: 0.7; }
-  .divider { background: var(--color-surface-200-800); cursor: col-resize; }
   .rendered { line-height: 1.6; color: var(--color-surface-950-50); background: var(--color-surface-50-950); }
   .rendered :global(h1), .rendered :global(h2), .rendered :global(h3) { margin-top: 1.2em; }
   .rendered :global(pre) { background: var(--color-surface-100-900); color: var(--color-surface-950-50); padding: 1rem; overflow: auto; border-radius: 6px; }
@@ -2619,10 +2401,6 @@
   .rendered :global(.diagram-error) { color: #b00020; border: 1px solid #b00020; padding: 0.5rem; border-radius: 4px; }
   .rendered :global(.ditaa-banner) { background: var(--color-surface-100-900); color: var(--color-surface-950-50); opacity: 0.75; border: 1px solid var(--color-surface-200-800); padding: 0.5rem; border-radius: 4px; margin-top: 0.5rem; font-size: 0.8rem; }
   .path { flex: 1 1 auto; min-width: 200px; font-size: 0.9rem; color: var(--color-surface-950-50); opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* CodeMirror fill */
-  .editor-pane :global(.codemirror-wrapper) { height: 100%; min-height: 0; display: flex; flex-direction: column; }
-  .editor-pane :global(.cm-editor) { height: 100%; min-height: 0; flex: 1 1 auto; }
-  .editor-pane :global(.cm-scroller) { overflow: auto; height: 100%; min-height: 0; flex: 1 1 auto; }
   .rendered :global(.obsidian-comment) { color: #6b6b6b; font-style: italic; background: rgba(128,128,128,0.15); border-radius: 3px; padding: 0 0.2em; }
   .rendered :global(.obsidian-comment-block) { display: block; margin: 0.5em 0; padding: 0.5em; border-left: 3px solid #999; background: rgba(128,128,128,0.1); }
 </style>
