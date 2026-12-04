@@ -878,6 +878,63 @@ await page.waitForTimeout(3000) // a fixed run stays clean past the autosave win
 const leakSettled = await page.evaluate(() => window.getSourceText())
 check('snapshot pin: switched-to document stays untouched past autosave', leakSettled === leakBDoc, JSON.stringify(leakSettled))
 
+// ADV-SELECT-04: rendered text differs from raw source through known render
+// transforms. A preview selection must still resolve to the right raw span
+// instead of dead-ending (typographer) or wrapping a broken sub-span
+// (shortened autolink label).
+const typographyPath = _join(reviewDir, 'typography-selection.md')
+_ws(typographyPath, '# Typography\n\nsay "quoted" now\n')
+await page.locator('input[type=file]').setInputFiles(typographyPath)
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForTimeout(800)
+await page.locator('#rendered p').first().click()
+await page.waitForTimeout(200)
+await page.evaluate(() => window.getSelection().removeAllRanges())
+await page.keyboard.press('Escape')
+await page.locator('[data-testid="action-review.highlight"]').click()
+await page.waitForTimeout(200)
+const curlySelected = await selectPreviewText('\u201cquoted\u201d')
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForTimeout(1200)
+const typographySource = (await page.evaluate(() => window.getSourceText())) || ''
+const typographyStatus = await statusText()
+const typographyMarked = await page.evaluate(() =>
+  [...document.querySelectorAll('#rendered mark')].some((el) => (el.textContent || '').includes('quoted')),
+)
+check(
+  'typographer curly-quoted preview selection maps back to straight source',
+  curlySelected &&
+    typographySource.includes('{=="quoted"==}') &&
+    typographyMarked &&
+    !/selection not found/.test(typographyStatus),
+  `selected=${curlySelected} status=${JSON.stringify(typographyStatus)} source=${JSON.stringify(typographySource)}`,
+)
+
+const autolinkPath = _join(reviewDir, 'autolink-selection.md')
+_ws(autolinkPath, '# Autolink\n\nvisit https://example.com/very/long/path now\n')
+await page.locator('input[type=file]').setInputFiles(autolinkPath)
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForTimeout(800)
+await page.locator('#rendered p').first().click()
+await page.waitForTimeout(200)
+await page.evaluate(() => window.getSelection().removeAllRanges())
+await page.keyboard.press('Escape')
+await page.locator('[data-testid="action-review.highlight"]').click()
+await page.waitForTimeout(200)
+const autolinkSelected = await selectPreviewText('example.com')
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForTimeout(1200)
+const autolinkSource = (await page.evaluate(() => window.getSourceText())) || ''
+const autolinkStatus = await statusText()
+check(
+  'shortened autolink preview selection marks the whole raw URL',
+  autolinkSelected &&
+    autolinkSource.includes('{==https://example.com/very/long/path==}') &&
+    !autolinkSource.includes('https://{==example.com==}') &&
+    !/selection not found/.test(autolinkStatus),
+  `selected=${autolinkSelected} status=${JSON.stringify(autolinkStatus)} source=${JSON.stringify(autolinkSource)}`,
+)
+
 try { rmSync(reviewDir, { recursive: true, force: true }) } catch {}
 
 

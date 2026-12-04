@@ -55,7 +55,7 @@ function diagramPlugin(md) {
   }
 }
 
-function shortenLinkLabel(href, text) {
+export function shortenLinkLabel(href, text) {
   const h = String(href || '').trim()
   const t = String(text || '').trim()
   // only auto-shorten when display text equals the href (autolink case)

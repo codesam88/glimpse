@@ -1,6 +1,6 @@
 <script>
   import { onMount, onDestroy, tick } from 'svelte'
-  import { createMarkdown } from './lib/markdown.js'
+  import { createMarkdown, shortenLinkLabel } from './lib/markdown.js'
   import { sanitizeHtml, renderDiagrams, setDiagramTypeEnabled } from './lib/diagrams.js'
   import { setIncludeEmbedMode, setShowCriticComments, setShowObsidianComments, setShowHtmlComments } from './lib/markdown.js'
   import { PRESETS, PRESET_LABELS, DEFAULT_PRESET, normalizePreset, isLegacyDarkTheme, applyAppearance } from './lib/appearance.js'
@@ -1240,6 +1240,77 @@
     return { ok: true, line: range.startLine }
   }
 
+  // The rendered view is not byte-identical to the source: typographer
+  // replacements (curly quotes, en/em dashes, ellipsis) and shortened
+  // autolink labels change the text the user selects. Normalize both sides
+  // through those same transforms before falling back to a search, so a
+  // marking mode still lands on the right raw span instead of dead-ending.
+  const RENDERED_TEXT_EXPANSIONS = {
+    '\u2018': "'",
+    '\u2019': "'",
+    '\u201c': '"',
+    '\u201d': '"',
+    '\u2013': '--',
+    '\u2014': '---',
+    '\u2026': '...',
+    '\u00b1': '+-',
+    '\u00a9': '(c)',
+    '\u00ae': '(r)',
+    '\u2122': '(tm)',
+  }
+
+  function normalizeRenderedText(value) {
+    let norm = ''
+    const rawIndex = []
+    for (let i = 0; i < value.length; i++) {
+      const rep = RENDERED_TEXT_EXPANSIONS[value[i]] || value[i]
+      for (let k = 0; k < rep.length; k++) rawIndex.push(i)
+      norm += rep
+    }
+    rawIndex.push(value.length)
+    return { norm, rawIndex }
+  }
+
+  // A shortened autolink shows only the host/basename while the source keeps
+  // the full URL. When the selection is exactly that shortened label, mark
+  // the whole URL token (marking only the host would split the link).
+  function expandShortenedAutolink(chunk, start, end) {
+    let tokenStart = start
+    let tokenEnd = end
+    while (tokenStart > 0 && !/\s/.test(chunk[tokenStart - 1])) tokenStart--
+    while (tokenEnd < chunk.length && !/\s/.test(chunk[tokenEnd])) tokenEnd++
+    const tokenLength = tokenEnd - tokenStart
+    let lead = 0
+    while (lead < tokenLength && '<(["\''.includes(chunk[tokenStart + lead])) lead++
+    let trail = tokenLength
+    while (trail > lead && '>)]}"\'.,;:!?'.includes(chunk[tokenStart + trail - 1])) trail--
+    if (tokenStart + lead > start || tokenStart + trail < end) return { start, end }
+    const token = chunk.slice(tokenStart + lead, tokenStart + trail)
+    const selectedText = chunk.slice(start, end)
+    if (!token || token === selectedText) return { start, end }
+    if (!/^(?:[a-z][a-z0-9+.-]*:\/\/|mailto:|file:\/\/)/i.test(token)) return { start, end }
+    const label = shortenLinkLabel(token, token)
+    if (label && label === selectedText) {
+      return { start: tokenStart + lead, end: tokenStart + trail }
+    }
+    return { start, end }
+  }
+
+  function locateSelectionInChunk(chunk, selected) {
+    if (!selected) return null
+    // Exact matches keep their existing span (first occurrence).
+    const exact = chunk.indexOf(selected)
+    if (exact !== -1) return expandShortenedAutolink(chunk, exact, exact + selected.length)
+    const haystack = normalizeRenderedText(chunk)
+    const needle = normalizeRenderedText(selected)
+    const found = haystack.norm.indexOf(needle.norm)
+    if (found === -1) return null
+    return {
+      start: haystack.rawIndex[found],
+      end: haystack.rawIndex[found + needle.norm.length],
+    }
+  }
+
   async function onPreviewMouseUp() {
     previewBlockSnapshot = selectedPreviewBlock()
     if (!reviewMode || !previewEl) return
@@ -1280,28 +1351,29 @@
     if (reviewMode === 'highlight') {
       if (!selected.trim()) { sel.removeAllRanges(); return }
       const res = await applyBlockEdit(startBlock, (chunk) => {
-        const pos = chunk.indexOf(selected)
-        if (pos === -1) { showStatus('selection not found in source'); return null }
-        return chunk.slice(0, pos) + wrapWithMarkers(selected, 'highlight') + chunk.slice(pos + selected.length)
+        const span = locateSelectionInChunk(chunk, selected)
+        if (!span) { showStatus('selection not found in source'); return null }
+        return chunk.slice(0, span.start) + wrapWithMarkers(chunk.slice(span.start, span.end), 'highlight') + chunk.slice(span.end)
       })
       if (res.ok) reviewMode = null
     } else if (reviewMode === 'delete') {
       if (!selected.trim()) { sel.removeAllRanges(); return }
       const res = await applyBlockEdit(startBlock, (chunk) => {
-        const pos = chunk.indexOf(selected)
-        if (pos === -1) { showStatus('selection not found in source'); return null }
-        return chunk.slice(0, pos) + wrapWithMarkers(selected, 'deletion') + chunk.slice(pos + selected.length)
+        const span = locateSelectionInChunk(chunk, selected)
+        if (!span) { showStatus('selection not found in source'); return null }
+        return chunk.slice(0, span.start) + wrapWithMarkers(chunk.slice(span.start, span.end), 'deletion') + chunk.slice(span.end)
       })
       if (res.ok) reviewMode = null
     } else if (reviewMode === 'note') {
       if (selected.trim()) {
-        // find pos within the block chunk
+        // find the raw span within the block chunk
         const r = blockSourceRange(startBlock)
         const linesArr = text.split('\n')
         const startOff = r ? lineOffset(linesArr, r.startLine) : -1
         const chunk = startOff >= 0 ? text.slice(startOff, (r ? lineOffset(linesArr, r.endLine) : text.length)) : ''
-        const chunkPos = chunk.indexOf(selected)
-        if (chunkPos === -1) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
+        const span = locateSelectionInChunk(chunk, selected)
+        if (!span) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
+        const selectedRaw = chunk.slice(span.start, span.end)
         const blockLine = r ? r.startLine : null
         const lastAuthor = (commentItems.flatMap((c) => [c, ...(c.replies || [])]).map((c) => c.author).filter(Boolean).pop()) || localStorage.getItem('commentAuthor') || ''
         commentDialog = {
@@ -1311,10 +1383,10 @@
             blockLine,
             buildText: (author, commentText) => {
               const authorPrefix = author ? '@' + author + ': ' : ''
-              const wrapped = wrapWithMarkers(selected + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}', 'highlight')
-              return text.slice(0, startOff) + chunk.slice(0, chunkPos) + wrapped + chunk.slice(chunkPos + selected.length) + text.slice(startOff + chunk.length)
+              const wrapped = wrapWithMarkers(selectedRaw + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}', 'highlight')
+              return text.slice(0, startOff) + chunk.slice(0, span.start) + wrapped + chunk.slice(span.end) + text.slice(startOff + chunk.length)
             },
-            markerOffsetAbs: startOff + chunkPos + 4 + selected.length,
+            markerOffsetAbs: startOff + span.start + 4 + selectedRaw.length,
           },
           author: lastAuthor,
           text: '',
@@ -1368,12 +1440,12 @@
         const linesArr = text.split('\n')
         const startOff = r ? lineOffset(linesArr, r.startLine) : -1
         const chunk = startOff >= 0 ? text.slice(startOff, (r ? lineOffset(linesArr, r.endLine) : text.length)) : ''
-        const chunkPos = chunk.indexOf(selected)
-        if (chunkPos === -1) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
+        const span = locateSelectionInChunk(chunk, selected)
+        if (!span) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
         const res = await applyBlockEdit(startBlock, (c) => {
-          const p = c.indexOf(selected)
-          if (p === -1) return null
-          return c.slice(0, p) + wrapWithMarkers(selected, 'addition') + c.slice(p + selected.length)
+          const inner = locateSelectionInChunk(c, selected)
+          if (!inner) return null
+          return c.slice(0, inner.start) + wrapWithMarkers(c.slice(inner.start, inner.end), 'addition') + c.slice(inner.end)
         })
         if (res.ok) reviewMode = null
       } else {
