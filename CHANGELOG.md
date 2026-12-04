@@ -7,6 +7,10 @@ All notable changes to Glimpse. Format based on
 
 ### Fixed
 
+- **Reader, not an editor** — the CodeMirror editor pane and split view are
+  gone; Glimpse is a reader with Acrobat-style review. Markup is made on the
+  rendered view and written back to the source file; autosave, conflict
+  protection, and all four preview marking modes are unchanged.
 - **Toolbar tooltips leave no stale box** — the quickbar used native `title`
   tooltips, whose WebKitGTK windows left dark frames behind. All quickbar
   controls now share one CSS-only tooltip (`data-tip`, no JS, no new deps)

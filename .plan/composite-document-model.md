@@ -1,5 +1,5 @@
 ---
-status: open
+status: in-progress
 priority: p1
 area: web
 type: feature
@@ -9,16 +9,15 @@ type: feature
 
 ## 1. Problem / purpose
 
-Transcluded files (`!INCLUDE`) are DOM-injected by `fillIncludes()` into `.include-root` containers, but every position consumer still assumes a single parent-file coordinate system. `refreshSidebar()` collects ALL `h1–h6` under `#rendered` — parent headings carry parent `data-source-line`, included headings carry the *included file's* lines — producing one `outlineItems` list in two mixed coordinate systems. Meanwhile all scroll/sync helpers (`getPreviewTopSourceLine`, `captureAnchor`/`restoreAnchor`, `findAnchorForLine`, `syncEditorToPreview`) explicitly filter *out* `.include-root`, so scroll position lives in parent coordinates.
+Transcluded files (`!INCLUDE`) are DOM-injected by `fillIncludes()` into `.include-root` containers, but every position consumer still assumes a single parent-file coordinate system. `refreshSidebar()` collects ALL `h1–h6` under `#rendered` — parent headings carry parent `data-source-line`, included headings carry the *included file's* lines — producing one `outlineItems` list in two mixed coordinate systems. Meanwhile all scroll/position helpers (`getPreviewTopSourceLine`, `captureAnchor`/`restoreAnchor`, `findAnchorForLine`) explicitly filter *out* `.include-root`, so scroll position lives in parent coordinates.
 
 Symptoms (verified in `web/src/App.svelte`):
 
 - Outline highlight (`updateSidebarActive`) compares mixed-system `h.line` against parent-system `topLine` → highlight is wrong after the first included heading.
 - Click-to-heading (`scrollToHeading`) scrolls geometrically to the right element but stamps `activeHeadingLine` with child coords → the next `handlePreviewScroll` snaps the highlight back.
 - `findAnchorForLine` fallback for comments inside includes (critic/obsidian/HTML cards in `refreshSidebar`) resolves to a parent element, so `scrollToComment` and `activeCommentId` drift near includes.
-- Editor sync (`syncEditorToPreview` / `syncPreviewToEditor`) ignores included content entirely, so editing near an include desyncs the preview.
 
-Purpose: build one in-memory flattened/virtual copy as the actual positional reference, with an exact `virtual line → (source path, source line)` mapping covering headline (and comment) locations. All consumers — outline, scroll anchors, comments, editor sync — consume the mapping. Phased delivery. Assumption: a toolbar worker is concurrently editing `App.svelte`, so every phase starts with a rebase and keeps diffs narrow/conflict-local.
+Purpose: build one in-memory flattened/virtual copy as the actual positional reference, with an exact `virtual line → (source path, source line)` mapping covering headline (and comment) locations. All consumers — outline, scroll anchors, comments — consume the mapping. Phased delivery. Assumption: a toolbar worker is concurrently editing `App.svelte`, so every phase starts with a rebase and keeps diffs narrow/conflict-local.
 
 ## 2. Data model
 
@@ -40,7 +39,7 @@ New pure module `web/src/lib/virtualDoc.js` (no DOM, no Tauri, no new deps — C
 
 - Parent file is `segments[0]`-anchored at `virtualStart 0`; each resolved include splices its file's line-range at the placeholder's parent line. Unresolvable includes (cycle / depth / too-large / unreadable / ditaa-or-disabled placeholder) contribute a zero-length marker segment `{ virtualStart == virtualEnd, error }` so ordering stays stable without fabricating lines.
 - `elKey` is a stable DOM join key (placeholder `data-include-line` + heading index), never a line number, so the second `renderDiagrams` pass and `diagramCache` keys don't perturb the map.
-- `.mmd` includes map as one virtual block (fenced ` ```mermaid ` wrapper lines are synthetic, flagged `synthetic: true` and excluded from editor-sync targets).
+- `.mmd` includes map as one virtual block (fenced ` ```mermaid ` wrapper lines are synthetic, flagged `synthetic: true` and excluded from position-mapping targets).
 
 ### 2.2 Ownership and lifecycle
 
@@ -71,13 +70,14 @@ four rules:
 - Races: overlapping async re-reads carry a generation counter; a rebuild
   that finishes stale is discarded, never swapped in. External change to the
   parent while dirty keeps today's conflict-banner flow — the map rebuilds
-  only after the user picks Reload / Keep editing, never underneath a dirty
-  editor.
-- Write-back boundary: autosave writes the parent path only; the editor pane
-  holds parent text only; includes stay read-only in the parent view. There
-  is no cross-file write mapping in v1 — opening an included file for edit
-  means `openPath` on it, which builds a fresh virtual doc rooted there
-  (clean recursion, same code path as any file open).
+  only after the user picks Reload / Keep editing, never underneath unsaved
+  review markup.
+- Write-back boundary: autosave writes the parent path only; the viewer holds
+  the parent document text and review markup maps back to it. Includes stay
+  read-only in the parent view. There is no cross-file write mapping in v1 —
+  opening an included file for review means `openPath` on it, which builds a
+  fresh virtual doc rooted there (clean recursion, same code path as any file
+  open).
 - Test face: Phase-0 laws gain `rebuild determinism` (same inputs →
   deep-equal snapshots), `anchor stability` (no-op rebuild preserves every
   virtual line), and `external-change simulation` (mutate one include text →
@@ -93,22 +93,23 @@ four rules:
 ### Phase 1 — Outline (`refreshSidebar`, `updateSidebarActive`, `scrollToHeading`)
 
 - Scope: `refreshSidebar` builds `outlineItems` from `virtualDoc.headings` (sort by `virtualLine`, keep DOM `el` ref by `elKey`), storing both `vLine` and `{ path, srcLine }`. `updateSidebarActive` compares `getPreviewTopSourceLine().vLine` against `h.vLine`. `scrollToHeading` scrolls geometrically (unchanged) but stamps `activeHeadingLine = item.vLine`.
-- Done: the three Phase-0 e2e pins pass; highlight stable across include boundary in both scroll directions. Left-outs: anchors, comments, editor sync still on old path.
+- Done: the three Phase-0 e2e pins pass; highlight stable across include boundary in both scroll directions. Left-outs: anchors, comments.
 
 ### Phase 2 — Scroll sync / anchors (`getPreviewTopSourceLine`, `captureAnchor`/`restoreAnchor`, `noteRestAnchor`)
 
-- Scope: stop filtering out `.include-root`; tag each `[data-source-line]` element at refresh time with its `data-virtual-line` (parent elements: identity; included: looked up via owning segment + `srcLine`). `getPreviewTopSourceLine`/`captureAnchor` return `{ vLine, frac }`; `restoreAnchor` resolves `vLine → element` (nearest surviving segment on stale revision). `programmaticScroll`/`syncUntil` discipline unchanged.
-- Done: reload/scroll-position restore works when the anchor is inside an include; `noteRestAnchor` survives include edits. Left-outs: comment cards, editor sync.
+- Scope: stop filtering out `.include-root`; tag each `[data-source-line]` element at refresh time with its `data-virtual-line` (parent elements: identity; included: looked up via owning segment + `srcLine`). `getPreviewTopSourceLine`/`captureAnchor` return `{ vLine, frac }`; `restoreAnchor` resolves `vLine → element` (nearest surviving segment on stale revision). `programmaticScroll` discipline unchanged.
+- Done: reload/scroll-position restore works when the anchor is inside an include; `noteRestAnchor` survives include edits. Left-outs: comment cards.
 
 ### Phase 3 — Comments (`refreshSidebar` critic/obsidian/HTML builders, `findAnchorForLine`, `scrollToComment`, `updateSidebarActive` comment half)
 
 - Scope: audit + migrate the three builders: critic `line` (currently parent-`text` offset only) gains `path` resolution — comments lexed from parent text stay parent-pathed; HTML-comment regex and obsidian `closest('[data-source-line]')` inside `.include-root` resolve via the owning segment to `(path, srcLine, vLine)`. `findAnchorForLine(line)` → `findAnchorForVirtualLine(vLine)`; `scrollToComment` and comment half of `updateSidebarActive` compare `vLine`.
-- Done: comment highlight tracks scroll across includes; clicking a comment inside an include scrolls to its rendered chip/anchor. Left-outs: editor sync; read-only editing of includes unchanged.
+- Done: comment highlight tracks scroll across includes; clicking a comment inside an include scrolls to its rendered chip/anchor. Left-outs: read-only editing of includes unchanged.
 
-### Phase 4 — Editor sync (`syncEditorToPreview`, `syncPreviewToEditor`)
+### Phase 4 — Editor sync (DELETED — see §7; do not build)
 
-- Scope: `syncEditorToPreview` maps editor `srcLine → vLine` (parent path only) then brackets in virtual space so preview scrolls past includes proportionally; `syncPreviewToEditor` maps `vLine → (path, srcLine)` and only scrolls the editor when `path == currentPath`, otherwise no-ops (or flashes the include header — per open question Q2).
-- Done: editing the parent scrolls the preview monotonically through included regions; preview→editor never jumps to a wrong parent line when the preview top is inside an include. Left-outs: click-to-edit inside includes (stays read-only), virtual gutter rendering.
+- Phase 4 is deleted by the editor-pane removal decision in §7. The reader
+  has no source editor, so there is nothing to scroll-sync; its former scope
+  is kept only as a tombstone to stop it being reintroduced.
 
 ## 4. Strategy — rejected alternatives + verified blockers
 
@@ -147,6 +148,11 @@ Verified blockers (read from tree, not assumed): `loadText` double-`renderDiagra
   save stay (transforms still dirty the file). Sequencing: editor removal
   lands BEFORE composite Phases 1–3 (it deletes half the consumers).
   Blocked behind the toolbar worker (same-file conflict).
+  **Done** on branch `remove/editor-view`: CodeMirror deps, `viewMode`/split
+  UI, pane/split CSS, both scroll-sync functions, editor-selection markup
+  paths and the legacy `viewMode`/`paneLeft` storage were removed; accept/
+  reject selection now works on the rendered selection. Phase 4 below is
+  deleted; composite Phases 1–3 remain.
 - **Comment/annotation dialogs unified (user decision).** Add/reply/insert
   already use the popup dialog (`commentDialog` modes); *editing* an
   existing comment is still an inline sidebar textarea (`startEditComment`/
