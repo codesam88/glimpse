@@ -260,11 +260,125 @@ check('menubar inside header', !!headerBox && !!menubarBox && menubarBox.x >= he
 check('quickbar inside header', !!headerBox && !!quickbarBox && quickbarBox.x >= headerBox.x - 0.5 && quickbarBox.y >= headerBox.y - 0.5 && quickbarBox.x + quickbarBox.width <= headerBox.x + headerBox.width + 0.5 && quickbarBox.y + quickbarBox.height <= headerBox.y + headerBox.height + 0.5, '')
 const menusInMenubar = await page.locator('[data-testid="menubar"] [data-testid^="menu-"]').count()
 check('3 menu triggers in menubar', menusInMenubar === 3, `${menusInMenubar}`)
-check('zoom-in button in quickbar', await page.locator('[data-testid="quickbar"] button[title="Zoom in"]').count() === 1, '')
+check('zoom-in button in quickbar', await page.locator('[data-testid="quickbar"] [data-testid="zoom-in"]').count() === 1, '')
 check('sidebar toggle in quickbar', await page.locator('[data-testid="quickbar"] [data-testid="sidebar-toggle"]').count() === 1, '')
 
 const iconBtns = await page.locator('.icon-btn').count()
 check('icon buttons present', iconBtns >= 4, `${iconBtns}`)
+
+// Toolbar layout pins: left group (Back, Forward, Open, Save) → flexible URI
+// field → right hotbar (review → separator → zoom → sidebar), measured by
+// x-centers left to right.
+const xCenter = async (sel) => {
+  const loc = page.locator(sel)
+  if ((await loc.count()) === 0) return null
+  const box = await loc.first().boundingBox()
+  return box ? box.x + box.width / 2 : null
+}
+const orderSpec = [
+  ['nav.back', '[data-testid="action-nav.back"]'],
+  ['nav.forward', '[data-testid="action-nav.forward"]'],
+  ['file.open', '[data-testid="action-file.open"]'],
+  ['file.save', '[data-testid="action-file.save"]'],
+  ['uri', '.toolbar-mid .path'],
+  ['review.highlight', '[data-testid="action-review.highlight"]'],
+  ['zoom.in', '[data-testid="zoom-in"]'],
+  ['sidebar.toggle', '[data-testid="sidebar-toggle"]'],
+]
+const orderCenters = await Promise.all(orderSpec.map(([, sel]) => xCenter(sel)))
+const inOrder = orderCenters.every((c, i) => c !== null && (i === 0 || c > orderCenters[i - 1]))
+check(
+  'toolbar order: Back, Forward, Open, Save, URI, review, zoom, sidebar',
+  inOrder,
+  orderSpec.map(([n], i) => `${n}=${orderCenters[i] === null ? 'missing' : Math.round(orderCenters[i])}`).join(' '),
+)
+
+// URI field: flexible middle — grows/shrinks with the viewport, never below
+// 200px, overflow hidden with ellipsis.
+const uriLoc = page.locator('.toolbar-mid .path')
+let uriFlex = null
+if ((await uriLoc.count()) > 0) {
+  uriFlex = await uriLoc.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return {
+      minWidth: parseFloat(cs.minWidth),
+      flexGrow: parseFloat(cs.flexGrow),
+      textOverflow: cs.textOverflow,
+      whiteSpace: cs.whiteSpace,
+    }
+  })
+}
+check(
+  'URI field flexible (grow>0, min-width>=200px, ellipsis)',
+  !!uriFlex && uriFlex.flexGrow > 0 && uriFlex.minWidth >= 200 &&
+    uriFlex.textOverflow === 'ellipsis' && uriFlex.whiteSpace === 'nowrap',
+  JSON.stringify(uriFlex),
+)
+const uriBox = async () => ((await uriLoc.count()) > 0 ? await uriLoc.boundingBox() : null)
+const uriW1 = (await uriBox())?.width ?? null
+await page.setViewportSize({ width: 900, height: vp.height })
+await page.waitForTimeout(250)
+const uriW2 = (await uriBox())?.width ?? null
+await page.setViewportSize(vp)
+await page.waitForTimeout(250)
+check(
+  'URI field shrinks with the viewport (still >=200px)',
+  uriW1 !== null && uriW2 !== null && uriW2 < uriW1 && uriW2 >= 200,
+  `${uriW1?.toFixed(0)} -> ${uriW2?.toFixed(0)}`,
+)
+
+// Tooltip source pin: a single CSS-only tooltip (no native title anywhere in
+// the quickbar — WebKitGTK left stale native-tooltip frames behind), revealed
+// after the hover delay and gone the moment the pointer leaves the control.
+const tipLoc = page.locator('[data-testid="sidebar-toggle"]')
+const tipText = await tipLoc.getAttribute('data-tip')
+await tipLoc.hover()
+await page.waitForTimeout(700) // > the 400ms reveal delay
+const tipHover = await tipLoc.evaluate((el) => {
+  const cs = getComputedStyle(el, '::after')
+  return { content: cs.content, pointerEvents: cs.pointerEvents }
+})
+await page.mouse.move(2, 2)
+await page.waitForTimeout(300)
+const tipAway = await tipLoc.evaluate((el) => getComputedStyle(el, '::after').content)
+const nativeTitles = await page.locator('[data-testid="quickbar"] [title]').count()
+const svgTitleEls = await page.locator('[data-testid="quickbar"] svg title').count()
+check(
+  'tooltip: CSS tip on hover, gone on mouse-away, zero native titles in quickbar',
+  !!tipText && tipHover.content.includes(tipText) && tipHover.pointerEvents === 'none' &&
+    tipAway === 'none' && nativeTitles === 0 && svgTitleEls === 0,
+  JSON.stringify({ tipText, tipHover, tipAway, nativeTitles, svgTitleEls }),
+)
+// Regression pin: the URI host ellipsizes with overflow:hidden, and a tip
+// anchored *inside* that clip is still generated with the right content and
+// opacity — it is simply never painted. Computed style cannot see that, so
+// compare the strip under the path before/after the hover (no other style
+// changes in that strip, so any pixel delta is the tip).
+let uriTipPaint = null
+const uriTipBox = await uriBox()
+if (uriTipBox && headerBox) {
+  const region = {
+    x: Math.max(0, Math.floor(uriTipBox.x)),
+    y: Math.round(headerBox.y + headerBox.height) - 8,
+    width: Math.min(480, Math.ceil(uriTipBox.width)),
+    height: 46,
+  }
+  await page.mouse.move(2, 2)
+  await page.waitForTimeout(300)
+  const before = await page.screenshot({ clip: region })
+  await uriLoc.hover()
+  await page.waitForTimeout(800) // > the 400ms reveal delay + fade-in
+  const after = await page.screenshot({ clip: region })
+  uriTipPaint = { painted: !before.equals(after), bytes: `${before.length}->${after.length}` }
+  await page.mouse.move(2, 2)
+  await page.waitForTimeout(200)
+}
+check(
+  'URI tooltip paints below the path (not clipped by its own ellipsis box)',
+  !!uriTipPaint && uriTipPaint.painted,
+  JSON.stringify(uriTipPaint),
+)
+
 // Logical scroll anchoring: a geometry change (zoom) must keep the same
 // source block at the top of the viewport, not the same pixel offset.
 await page.evaluate(() => {
@@ -281,9 +395,9 @@ const topLine = () =>
     return el ? +el.getAttribute('data-source-line') : null
   })
 const anchorBefore = await topLine()
-await page.locator('button[title="Zoom in"]').click()
+await page.locator('[data-testid="zoom-in"]').click()
 await page.waitForTimeout(250)
-await page.locator('button[title="Zoom in"]').click()
+await page.locator('[data-testid="zoom-in"]').click()
 await page.waitForTimeout(900)
 const anchorAfter = await topLine()
 check(
