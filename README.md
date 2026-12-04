@@ -28,8 +28,9 @@ outline.
   included content is read-only in the parent view.
 - **Navigation** — link routing (anchors, local docs, system handlers for
   everything else), back/forward history, heading anchors via `{#id}`.
-- **Split view** — optional CodeMirror editor beside the preview; autosave,
-  auto-reload, and conflict protection, all configurable in Settings.
+- **Reader, not an editor** — no source editor pane: markup happens on the
+  rendered view and is written back to the source file. Autosave, auto-reload,
+  and conflict protection, all configurable in Settings.
 - **3 themes + dark mode** — Skeleton presets (Cerberus, Rose Pine,
   Terminus) with an independent light/dark toggle; diagram palettes are
   derived from the active preset.
@@ -129,7 +130,7 @@ conventions.
 Built on: [Tauri](https://tauri.app), [Svelte](https://svelte.dev) +
 [Vite](https://vite.dev), [markdown-it](https://github.com/markdown-it/markdown-it),
 [KaTeX](https://katex.org), [highlight.js](https://highlightjs.org),
-[CodeMirror 6](https://codemirror.net), [DOMPurify](https://github.com/cure53/DOMPurify).
+[DOMPurify](https://github.com/cure53/DOMPurify).
 
 Icons: [Material Design Icons](https://github.com/Templarian/MaterialDesign) (Apache-2.0).
 
