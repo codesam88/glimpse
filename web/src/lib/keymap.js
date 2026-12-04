@@ -20,7 +20,6 @@ export const DEFAULT_BINDINGS = {
   'zoom.in': ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+numadd', 'Ctrl+WheelUp'],
   'zoom.out': ['Ctrl+-', 'Ctrl+numsubtract', 'Ctrl+WheelDown'],
   'zoom.reset': ['Ctrl+0'],
-  'view.toggleSplit': ['Ctrl+p'],
   'sidebar.toggle': ['Ctrl+b'],
   'sidebar.tabOutline': ['Alt+1'],
   'sidebar.tabComments': ['Alt+2'],
@@ -32,8 +31,8 @@ export const DEFAULT_BINDINGS = {
   'file.reload': ['Ctrl+r', 'F5'],
   'nav.back': ['Alt+Left'],
   'nav.forward': ['Alt+Right'],
-  // App-level review undo/redo. These are suppressed when focus is in the
-  // CodeMirror editor so the editor's own undo/redo handles typing.
+  // App-level review undo/redo. Suppressed while focus is in a form field so
+  // the field's own undo/redo handles typing.
   'review.undo': ['Ctrl+z'],
   'review.redo': ['Ctrl+Shift+z', 'Ctrl+y'],
   'review.acceptSel': ['Ctrl+Alt+a'],
