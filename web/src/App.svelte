@@ -2098,84 +2098,47 @@
   </div>
   <div class="toolbar" role="toolbar" aria-label="Quick access toolbar" data-testid="quickbar">
 
-  <button
-    class="icon-btn btn btn-icon preset-tonal"
-    data-testid="action-file.open"
-    title="Open"
-    on:click={() => registryRunAction('file.open')}
-  ><Icon name="folder-open" size={16} /></button>
-
-  <button
-    class="icon-btn btn btn-icon preset-tonal"
-    data-testid="action-file.save"
-    title={`Save${getAction('file.save').shortcut?.length ? ' (' + getAction('file.save').shortcut.join(' / ') + ')' : ''}`}
-    disabled={isTauri() ? (!currentPath || !dirty) : !dirty}
-    on:click={() => registryRunAction('file.save')}
-  ><Icon name="content-save" size={16} />{dirty ? ' *' : ''}</button>
-
-
-
-  <button
-    class="icon-btn btn btn-icon preset-tonal"
-    class:active={reviewMode === 'highlight'}
-    data-testid="action-review.highlight"
-    title="Highlight mode (Ctrl+H)"
-    aria-label="Highlight mode (Ctrl+H)"
-    on:click={() => registryRunAction('review.highlight')}
-  ><Icon name="format-highlight" size={16} /></button>
-
-  <button
-    class="icon-btn btn btn-icon preset-tonal"
-    class:active={reviewMode === 'delete'}
-    data-testid="action-review.strike"
-    title="Delete mode (Ctrl+D)"
-    aria-label="Delete mode (Ctrl+D)"
-    on:click={() => registryRunAction('review.strike')}
-  ><Icon name="format-strike" size={16} /></button>
-
-  <button
-    class="icon-btn btn btn-icon preset-tonal"
-    data-testid="action-review.insert"
-    title="Insert markup (editor selection)"
-    aria-label="Insert markup (editor selection)"
-    on:click={() => registryRunAction('review.insert')}
-  ><Icon name="plus" size={16} /></button>
-
-  <button
-    class="icon-btn btn btn-icon preset-tonal"
-    class:active={reviewMode === 'note'}
-    data-testid="action-review.comment"
-    title="Comment mode (Ctrl+N)"
-    aria-label="Comment mode (Ctrl+N)"
-    on:click={() => registryRunAction('review.comment')}
-  ><Icon name="comment" size={16} /></button>
-
-  <div class="toolbar-spacer"></div>
-
-  {#if reviewMode}
-    <span class="mode-badge preset-filled-primary-500 rounded-full px-2.5 py-1 text-sm" role="status">
-      {reviewMode === 'highlight' ? 'Highlight mode — select text in preview' : reviewMode === 'delete' ? 'Delete mode — select text in preview' : 'Note mode — click or select text'}
-      <button on:click={cancelReviewMode} title="Cancel (Esc)">✕</button>
-    </span>
-  {/if}
-
-  <div class="toolbar-end">
+  <!-- Left group: navigation first, then file actions as one visual group. -->
+  <div class="toolbar-start">
     <button
       class="icon-btn btn btn-icon preset-tonal"
       data-testid="action-nav.back"
-      title={`Back${getAction('nav.back').shortcut?.length ? ' (' + getAction('nav.back').shortcut.join(' / ') + ')' : ''}`}
+      data-tip={`Back${getAction('nav.back').shortcut?.length ? ' (' + getAction('nav.back').shortcut.join(' / ') + ')' : ''}`}
+      aria-label={`Back${getAction('nav.back').shortcut?.length ? ' (' + getAction('nav.back').shortcut.join(' / ') + ')' : ''}`}
       disabled={navIndex <= 0}
       on:click={() => registryRunAction('nav.back')}
-    ><Icon name="arrow-left" size={16} /></button>
+    ><Icon name="arrow-left" size={18} /></button>
     <button
       class="icon-btn btn btn-icon preset-tonal"
       data-testid="action-nav.forward"
-      title={`Forward${getAction('nav.forward').shortcut?.length ? ' (' + getAction('nav.forward').shortcut.join(' / ') + ')' : ''}`}
+      data-tip={`Forward${getAction('nav.forward').shortcut?.length ? ' (' + getAction('nav.forward').shortcut.join(' / ') + ')' : ''}`}
+      aria-label={`Forward${getAction('nav.forward').shortcut?.length ? ' (' + getAction('nav.forward').shortcut.join(' / ') + ')' : ''}`}
       disabled={navIndex >= navHistory.length - 1}
       on:click={() => registryRunAction('nav.forward')}
-    ><Icon name="arrow-right" size={16} /></button>
+    ><Icon name="arrow-right" size={18} /></button>
+
+    <button
+      class="icon-btn btn btn-icon preset-tonal"
+      data-testid="action-file.open"
+      data-tip="Open"
+      aria-label="Open"
+      on:click={() => registryRunAction('file.open')}
+    ><Icon name="folder-open" size={18} /></button>
+
+    <button
+      class="icon-btn btn btn-icon preset-tonal"
+      data-testid="action-file.save"
+      data-tip={`Save${getAction('file.save').shortcut?.length ? ' (' + getAction('file.save').shortcut.join(' / ') + ')' : ''}`}
+      aria-label={`Save${getAction('file.save').shortcut?.length ? ' (' + getAction('file.save').shortcut.join(' / ') + ')' : ''}`}
+      disabled={isTauri() ? (!currentPath || !dirty) : !dirty}
+      on:click={() => registryRunAction('file.save')}
+    ><Icon name="content-save" size={18} />{dirty ? ' *' : ''}</button>
+  </div>
+
+  <!-- Middle: flexible URI field plus transient status. -->
+  <div class="toolbar-mid">
     {#if currentPath}
-      <span class="path" title={currentPath}>{currentPath}</span>
+      <span class="path" data-tip={currentPath}>{currentPath}</span>
     {/if}
     {#if dirty}
       <span class="dirty">unsaved</span>
@@ -2183,15 +2146,65 @@
     {#if statusMessage}
       <span class="status">{statusMessage}</span>
     {/if}
-    <div class="zoom-stepper" role="group" aria-label="Zoom">
-      <button on:click={zoomOut} disabled={zoom <= 0.5} title="Zoom out">−</button>
-      <button class="zoom-pct" on:click={resetZoom} title="Reset zoom to 100%">{Math.round(zoom * 100)}%</button>
-      <button on:click={zoomIn} disabled={zoom >= 3} title="Zoom in">+</button>
+    {#if reviewMode}
+      <span class="mode-badge preset-filled-primary-500 rounded-full px-2.5 py-1 text-sm" role="status">
+        {reviewMode === 'highlight' ? 'Highlight mode — select text in preview' : reviewMode === 'delete' ? 'Delete mode — select text in preview' : 'Note mode — click or select text'}
+        <button on:click={cancelReviewMode} data-tip="Cancel (Esc)" aria-label="Cancel (Esc)">✕</button>
+      </span>
+    {/if}
+  </div>
+
+  <!-- Right hotbar: review, separator, zoom stepper, sidebar toggle. -->
+  <div class="toolbar-end">
+    <div class="toolbar-review">
+      <button
+        class="icon-btn btn btn-icon preset-tonal"
+        class:active={reviewMode === 'highlight'}
+        data-testid="action-review.highlight"
+        data-tip="Highlight mode (Ctrl+H)"
+        aria-label="Highlight mode (Ctrl+H)"
+        on:click={() => registryRunAction('review.highlight')}
+      ><Icon name="format-highlight" size={18} /></button>
+
+      <button
+        class="icon-btn btn btn-icon preset-tonal"
+        class:active={reviewMode === 'delete'}
+        data-testid="action-review.strike"
+        data-tip="Delete mode (Ctrl+D)"
+        aria-label="Delete mode (Ctrl+D)"
+        on:click={() => registryRunAction('review.strike')}
+      ><Icon name="format-strike" size={18} /></button>
+
+      <button
+        class="icon-btn btn btn-icon preset-tonal"
+        data-testid="action-review.insert"
+        data-tip="Insert markup (editor selection)"
+        aria-label="Insert markup (editor selection)"
+        on:click={() => registryRunAction('review.insert')}
+      ><Icon name="plus" size={18} /></button>
+
+      <button
+        class="icon-btn btn btn-icon preset-tonal"
+        class:active={reviewMode === 'note'}
+        data-testid="action-review.comment"
+        data-tip="Comment mode (Ctrl+N)"
+        aria-label="Comment mode (Ctrl+N)"
+        on:click={() => registryRunAction('review.comment')}
+      ><Icon name="comment" size={18} /></button>
     </div>
+
+    <span class="toolbar-sep" aria-hidden="true"></span>
+
+    <div class="zoom-stepper" role="group" aria-label="Zoom">
+      <button on:click={zoomOut} disabled={zoom <= 0.5} data-testid="zoom-out" data-tip="Zoom out" aria-label="Zoom out">−</button>
+      <button class="zoom-pct" on:click={resetZoom} data-testid="zoom-reset" data-tip="Reset zoom to 100%" aria-label="Reset zoom to 100%">{Math.round(zoom * 100)}%</button>
+      <button on:click={zoomIn} disabled={zoom >= 3} data-testid="zoom-in" data-tip="Zoom in" aria-label="Zoom in">+</button>
+    </div>
+
     <button
       class="sidebar-icon-btn btn btn-icon preset-tonal"
       on:click={toggleSidebar}
-      title={sidebarOpen ? 'Collapse Sidebar' : 'Expand Sidebar'}
+      data-tip={sidebarOpen ? 'Collapse Sidebar' : 'Expand Sidebar'}
       aria-label={sidebarOpen ? 'Collapse Sidebar' : 'Expand Sidebar'}
       data-testid="sidebar-toggle"
     >{sidebarOpen ? '›' : '‹'}</button>
@@ -2472,16 +2485,61 @@
   .menubar { display: flex; align-items: center; gap: 0.15rem; min-width: 0; }
   .menubar :global(.menu-trigger) { height: 28px; border-color: transparent; background: transparent; }
   .menubar :global(.menu-trigger:hover) { background: rgba(128,128,128,0.15); }
-  .toolbar { display: flex; gap: 0.35rem; align-items: center; flex-wrap: nowrap; min-width: 0; }
+  .toolbar { display: flex; gap: 0.4rem; align-items: center; flex-wrap: nowrap; min-width: 0; }
   .app-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 1rem 1rem; overflow: auto; }
-  .toolbar button { height: 32px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 0.85rem; line-height: 1; box-sizing: border-box; }
+  .toolbar button { height: 32px; padding: 0 0.35rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 0.85rem; line-height: 1; box-sizing: border-box; }
   .toolbar button:hover { filter: brightness(0.97); }
   .toolbar button.active { outline: 2px solid var(--color-primary-500); }
   .toolbar button :global(svg) { display: block; }
   .toolbar button:disabled { opacity: 0.45; cursor: not-allowed; }
-  .toolbar-spacer { flex: 1 1 auto; min-width: 0.5rem; }
-  .toolbar-end { display: inline-flex; gap: 0.4rem; align-items: center; flex-shrink: 0; }
+  .toolbar-start { display: inline-flex; align-items: center; gap: 0.15rem; flex-shrink: 0; }
+  .toolbar-mid { display: flex; align-items: center; gap: 0.5rem; flex: 1 1 auto; min-width: 200px; min-height: 0; position: relative; }
+  .toolbar-end { display: inline-flex; align-items: center; gap: 0.4rem; flex-shrink: 0; }
+  .toolbar-review { display: inline-flex; align-items: center; gap: 0.15rem; flex-shrink: 0; }
+  .toolbar-sep { width: 1px; height: 1.25rem; background: var(--color-surface-200-800); flex-shrink: 0; }
   .mode-badge { display: inline-flex; align-items: center; gap: 0.4rem; }
+  /* CSS-only tooltips: the toolbar used native title attributes, whose
+     WebKitGTK tooltip windows left stale frames behind when the pointer
+     crossed them. data-tip + ::after renders inside the page and vanishes on
+     mouseleave by construction (pointer-events: none, no JS, no new dep). */
+  .toolbar [data-tip] { position: relative; }
+  .toolbar [data-tip]::after {
+    content: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 60;
+    padding: 0.15rem 0.45rem;
+    border-radius: 4px;
+    background: var(--color-surface-950-50);
+    color: var(--color-surface-50-950);
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1.35;
+    white-space: nowrap;
+    max-width: min(40rem, 80vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    opacity: 0;
+  }
+  .toolbar [data-tip]:hover::after,
+  .toolbar [data-tip]:focus-visible::after {
+    content: attr(data-tip);
+    opacity: 1;
+    transition: opacity 0.12s ease 0.4s;
+  }
+  .toolbar-start [data-tip]::after { left: 0; transform: none; }
+  .toolbar-end [data-tip]::after { left: auto; right: 0; transform: none; }
+  .toolbar-mid [data-tip]::after { white-space: normal; width: max-content; }
+  /* The URI host clips its own overflow for the ellipsis, which would clip a
+     tip anchored to it away entirely (the containing block would sit inside
+     the clip). Anchor the tip to the unclipped middle column instead and
+     left-align it under the start of the path. */
+  .toolbar-mid .path { position: static; }
+  .toolbar-mid .path[data-tip]::after { left: 0; transform: none; }
   .mode-badge button { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 0.2rem; height: auto; }
   .preview-scroll.review-mode { cursor: crosshair; }
   :global(.diagram-placeholder) { position: relative; }
@@ -2497,8 +2555,10 @@
   .diagram-modal-close { position: absolute; top: -2.2rem; right: 0; width: 32px; height: 32px; border: 1px solid var(--color-surface-200-800); border-radius: 4px; background: var(--color-surface-100-900); color: var(--color-surface-950-50); cursor: pointer; }
   .diagram-modal-body { display: flex; align-items: center; justify-content: center; }
   .diagram-modal-body svg { max-width: 95vw; max-height: 90vh; width: auto; height: auto; }
-  .zoom-stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--color-surface-200-800); border-radius: 4px; overflow: hidden; background: var(--color-surface-50-950); height: 32px; }
-  .zoom-stepper button { border: none; border-radius: 0; height: 32px; padding: 0 0.6rem; background: var(--color-surface-50-950); color: var(--color-surface-950-50); }
+  .zoom-stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--color-surface-200-800); border-radius: 4px; background: var(--color-surface-50-950); height: 32px; }
+  .zoom-stepper button { border: none; border-radius: 0; height: 100%; padding: 0 0.45rem; background: var(--color-surface-50-950); color: var(--color-surface-950-50); }
+  .zoom-stepper button:first-child { border-top-left-radius: 3px; border-bottom-left-radius: 3px; }
+  .zoom-stepper button:last-child { border-top-right-radius: 3px; border-bottom-right-radius: 3px; }
   .zoom-stepper button + button { border-left: 1px solid var(--color-surface-200-800); }
   .zoom-stepper .zoom-pct { min-width: 3.2rem; font-size: 0.85rem; cursor: pointer; }
 
@@ -2558,7 +2618,7 @@
   .rendered :global(th), .rendered :global(td) { text-align: inherit; }
   .rendered :global(.diagram-error) { color: #b00020; border: 1px solid #b00020; padding: 0.5rem; border-radius: 4px; }
   .rendered :global(.ditaa-banner) { background: var(--color-surface-100-900); color: var(--color-surface-950-50); opacity: 0.75; border: 1px solid var(--color-surface-200-800); padding: 0.5rem; border-radius: 4px; margin-top: 0.5rem; font-size: 0.8rem; }
-  .path { font-size: 0.8rem; color: var(--color-surface-950-50); opacity: 0.7; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path { flex: 1 1 auto; min-width: 200px; font-size: 0.9rem; color: var(--color-surface-950-50); opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* CodeMirror fill */
   .editor-pane :global(.codemirror-wrapper) { height: 100%; min-height: 0; display: flex; flex-direction: column; }
   .editor-pane :global(.cm-editor) { height: 100%; min-height: 0; flex: 1 1 auto; }
