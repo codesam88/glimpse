@@ -4,7 +4,7 @@
   import { sanitizeHtml, renderDiagrams, setDiagramTypeEnabled } from './lib/diagrams.js'
   import { setIncludeEmbedMode, setShowCriticComments, setShowObsidianComments, setShowHtmlComments } from './lib/markdown.js'
   import { PRESETS, PRESET_LABELS, DEFAULT_PRESET, normalizePreset, isLegacyDarkTheme, applyAppearance } from './lib/appearance.js'
-  import { transformCriticMarkup } from './lib/reviewTransforms.js'
+  import { transformCriticMarkup, wrapWithMarkers } from './lib/reviewTransforms.js'
   // transclude runtime uses fillIncludes (no text expansion)
   import { replaceOuterContent, removeOuter, insertReplyInside, parseCommentTree, ownCommentText, findCommentNodeAtOffset, findOuterAt, flattenComments, replaceObsidianAt, removeObsidianAt } from './lib/comments.js'
   import { getDefaults, findAction, mergeBindings } from './lib/keymap.js'
@@ -1273,7 +1273,7 @@
       const res = await applyBlockEdit(startBlock, (chunk) => {
         const pos = chunk.indexOf(selected)
         if (pos === -1) { showStatus('selection not found in source'); return null }
-        return chunk.slice(0, pos) + '{==' + selected + '==}' + chunk.slice(pos + selected.length)
+        return chunk.slice(0, pos) + wrapWithMarkers(selected, 'highlight') + chunk.slice(pos + selected.length)
       })
       if (res.ok) reviewMode = null
     } else if (reviewMode === 'delete') {
@@ -1281,7 +1281,7 @@
       const res = await applyBlockEdit(startBlock, (chunk) => {
         const pos = chunk.indexOf(selected)
         if (pos === -1) { showStatus('selection not found in source'); return null }
-        return chunk.slice(0, pos) + '{--' + selected + '--}' + chunk.slice(pos + selected.length)
+        return chunk.slice(0, pos) + wrapWithMarkers(selected, 'deletion') + chunk.slice(pos + selected.length)
       })
       if (res.ok) reviewMode = null
     } else if (reviewMode === 'note') {
@@ -1302,7 +1302,7 @@
             blockLine,
             buildText: (author, commentText) => {
               const authorPrefix = author ? '@' + author + ': ' : ''
-              const wrapped = '{==' + selected + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}==}'
+              const wrapped = wrapWithMarkers(selected + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}', 'highlight')
               return text.slice(0, startOff) + chunk.slice(0, chunkPos) + wrapped + chunk.slice(chunkPos + selected.length) + text.slice(startOff + chunk.length)
             },
             markerOffsetAbs: startOff + chunkPos + 4 + selected.length,
@@ -1364,7 +1364,7 @@
         const res = await applyBlockEdit(startBlock, (c) => {
           const p = c.indexOf(selected)
           if (p === -1) return null
-          return c.slice(0, p) + '++' + selected + '++' + c.slice(p + selected.length)
+          return c.slice(0, p) + wrapWithMarkers(selected, 'addition') + c.slice(p + selected.length)
         })
         if (res.ok) reviewMode = null
       } else {
@@ -1390,7 +1390,7 @@
           item: null,
           pending: {
             blockLine,
-            buildText: (_author, commentText) => text.slice(0, startOff) + chunk.slice(0, insertAt) + '++' + commentText + '++' + chunk.slice(insertAt) + text.slice(endOff),
+            buildText: (_author, commentText) => text.slice(0, startOff) + chunk.slice(0, insertAt) + wrapWithMarkers(commentText, 'addition') + chunk.slice(insertAt) + text.slice(endOff),
             markerOffsetAbs: startOff + insertAt + 1,
           },
           author: '',
@@ -1609,6 +1609,9 @@
       return bindings
     }
     window.getKeybindings = () => bindings
+    // read-only source surface for e2e (the editor pane is gone; there is
+    // no DOM holding the source text any more).
+    window.getSourceText = () => text
 
     const isEditable = (target) => {
       if (!target) return false
