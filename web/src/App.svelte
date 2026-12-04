@@ -1,8 +1,9 @@
 <script>
   import { onMount, onDestroy, tick } from 'svelte'
-  import { createMarkdown, shortenLinkLabel } from './lib/markdown.js'
+  import { createMarkdown, shortenLinkLabel, stripFrontmatter } from './lib/markdown.js'
   import { sanitizeHtml, renderDiagrams, setDiagramTypeEnabled } from './lib/diagrams.js'
   import { setIncludeEmbedMode, setShowCriticComments, setShowObsidianComments, setShowHtmlComments } from './lib/markdown.js'
+  import { dirname, resolvePathAgainst } from './lib/paths.js'
   import { PRESETS, PRESET_LABELS, DEFAULT_PRESET, normalizePreset, isLegacyDarkTheme, applyAppearance } from './lib/appearance.js'
   import { transformCriticMarkup, wrapWithMarkers } from './lib/reviewTransforms.js'
   // transclude runtime uses fillIncludes (no text expansion)
@@ -910,35 +911,14 @@
     reviewMode = null
   }
 
-  function dirname(p) {
-    const s = String(p || '')
-    const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\\\'))
-    if (i < 0) return ''
-    return s.slice(0, i)
-  }
-  function normalizePath(p) {
-    const leading = String(p || '').startsWith('/') ? '/' : ''
-    const out = []
-    for (const part of String(p || '').split('/')) {
-      if (part === '' || part === '.') continue
-      if (part === '..') { out.pop(); continue }
-      out.push(part)
-    }
-    return leading + out.join('/')
-  }
   function resolveLocalPath(href) {
     return resolvePathAgainst(dirname(currentPath), href)
   }
-  function resolvePathAgainst(baseDir, href) {
-    const clean = String(href || '').split('#')[0].split('?')[0]
-    if (clean.startsWith('/')) return normalizePath(clean)
-    const base = baseDir || ''
-    return normalizePath((base ? base + '/' : '') + clean)
-  }
   function validateMarkdownSource(src) {
     if (!src || !String(src).trim()) return false
-    const body = String(src).replace(/^---\\s*\\n[\\s\\S]*?\\n---\\s*\\n/, '')
-    if (!body.trim()) return false
+    // Frontmatter-only documents have nothing to read; the render path would
+    // blank the block and show an empty document.
+    if (!stripFrontmatter(String(src)).trim()) return false
     try { md.parse(String(src), {}) } catch (e) { return false }
     return true
   }

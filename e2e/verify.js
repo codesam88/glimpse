@@ -1272,6 +1272,29 @@ check(
   JSON.stringify(debugFixture),
 )
 
+// The bundled fixture opens with YAML frontmatter (`--- title: Fixture ---`).
+// Rendering must strip it: no leading thematic break, no `title: Fixture`
+// heading, body starts at the h1 — while the source keeps the metadata so
+// saves never destroy it.
+const fixtureFrontmatter = await page.evaluate(() => {
+  const root = document.querySelector('#rendered')
+  const first = root?.firstElementChild
+  return {
+    firstTag: first?.tagName || null,
+    firstHeading: first?.tagName === 'H1' ? (first.textContent || '').trim() : '',
+    yamlLeak: /title:\s*Fixture/.test(root?.textContent || ''),
+    sourceKeepsFrontmatter: /^---\r?\n/.test((window.getSourceText && window.getSourceText()) || ''),
+  }
+})
+check(
+  'Debug > Load fixture strips YAML frontmatter for rendering',
+  fixtureFrontmatter.firstTag === 'H1' &&
+    /Glimpse fixture/.test(fixtureFrontmatter.firstHeading) &&
+    !fixtureFrontmatter.yamlLeak &&
+    fixtureFrontmatter.sourceKeepsFrontmatter,
+  JSON.stringify(fixtureFrontmatter),
+)
+
 // Promark-style fence info (```mermaid('label', 'title')) selects the diagram
 // renderer: the args are ignored and the body renders an SVG.
 await page

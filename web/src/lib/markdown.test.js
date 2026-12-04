@@ -3,7 +3,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import fc from 'fast-check'
-import { createMarkdown, DIAGRAM_LANGS } from './markdown.js'
+import { createMarkdown, DIAGRAM_LANGS, stripFrontmatter } from './markdown.js'
 import { renderDiagrams, sanitizeHtml, setDiagramTypeEnabled } from './diagrams.js'
 
 describe('markdown rendering laws', () => {
@@ -380,6 +380,84 @@ describe('diagram fence info', () => {
     const ph = hostOf(out).querySelector('.diagram-placeholder')
     expect(ph).toBeTruthy()
     expect(ph.getAttribute('data-diagram')).toBe('mermaid')
+  })
+})
+
+describe('frontmatter stripping', () => {
+  const md = createMarkdown()
+
+  it('strips a leading YAML block: no yaml text, no leading hr', () => {
+    const out = md.render('---\ntitle: Fixture\ntags: [a, b]\n---\n\n# Glimpse fixture\n')
+    expect(out).not.toContain('title: Fixture')
+    expect(out).not.toContain('tags:')
+    expect(out).not.toMatch(/<hr/)
+    expect(out).toContain('>Glimpse fixture</h1>')
+  })
+
+  it('frontmatter-only document renders empty', () => {
+    expect(md.render('---\ntitle: Fixture\n---\n').trim()).toBe('')
+  })
+
+  it('unclosed opening fence is left alone', () => {
+    const out = md.render('---\ntitle: Fixture\n\n# H\n')
+    expect(out).toContain('title: Fixture')
+  })
+
+  it('a thematic break later in the document is untouched', () => {
+    const out = md.render('intro\n\n---\n\nafter\n')
+    expect(out).toMatch(/<hr/)
+    expect(out).toContain('intro')
+    expect(out).toContain('after')
+  })
+
+  it('CRLF frontmatter is stripped', () => {
+    const out = md.render('---\r\ntitle: Fixture\r\n---\r\n\r\n# H\r\n')
+    expect(out).not.toContain('title: Fixture')
+    expect(out).not.toMatch(/<hr/)
+    expect(out).toContain('>H</h1>')
+  })
+
+  it('a leading BOM does not hide the frontmatter', () => {
+    const out = md.render('\uFEFF---\ntitle: Fixture\n---\n\n# H\n')
+    expect(out).not.toContain('title: Fixture')
+    expect(out).not.toMatch(/<hr/)
+    expect(out).toContain('>H</h1>')
+  })
+
+  it('closing fence beyond the scan window leaves the block alone', () => {
+    const body = Array.from({ length: 60 }, (_, i) => 'key' + i + ': v').join('\n')
+    const out = md.render('---\n' + body + '\n---\n\n# H\n')
+    expect(out).toContain('key0: v')
+    expect(out).toMatch(/<hr/)
+  })
+
+  it('keeps data-source-line aligned with the raw file', () => {
+    const src = '---\ntitle: Fixture\n---\n\n# H\n'
+    const out = md.render(src)
+    // The heading sits on raw line 4 (0-based). Stripping must not shift the
+    // number: review ranges slice the raw on-disk text by data-source-line.
+    expect(out).toMatch(/data-source-line="4"/)
+    expect(out).toContain('id="h"')
+  })
+
+  it('law: stripFrontmatter never touches a document without a leading fence', () => {
+    fc.assert(fc.property(
+      fc.stringMatching(/^[a-z]{1,8}$/),
+      (word) => {
+        const src = word + '\n\n---\n\n' + word
+        return stripFrontmatter(src) === src
+      },
+    ), { numRuns: 100 })
+  })
+
+  it('law: a closed frontmatter block leaves the body verbatim', () => {
+    fc.assert(fc.property(
+      fc.string({ minLength: 1, maxLength: 40 }).filter((s) => !s.includes('title: x')),
+      (body) => {
+        const stripped = stripFrontmatter('---\ntitle: x\n---\n' + body)
+        return stripped.endsWith(body) && !stripped.includes('title: x')
+      },
+    ), { numRuns: 200 })
   })
 })
 

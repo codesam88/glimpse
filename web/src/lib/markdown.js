@@ -169,6 +169,26 @@ function countNewlines(s) {
   return (String(s || '').match(/\n/g) || []).length
 }
 
+// A YAML frontmatter block must sit on line 0 and close within the first 50
+// lines; anything else is ordinary markdown (a thematic break). The block is
+// blanked rather than deleted: markdown-it's data-source-line values stay
+// aligned with the raw on-disk text that review ranges slice.
+const FRONTMATTER_MAX_LINES = 50
+
+export function stripFrontmatter(source) {
+  const src = String(source ?? '')
+  const lines = src.split('\n')
+  if (!/^(?:\uFEFF)?---[ \t]*\r?$/.test(lines[0])) return src
+  const scanEnd = Math.min(lines.length, FRONTMATTER_MAX_LINES)
+  for (let i = 1; i < scanEnd; i++) {
+    if (!/^---[ \t]*\r?$/.test(lines[i])) continue
+    const out = lines.slice()
+    for (let j = 0; j <= i; j++) out[j] = ''
+    return out.join('\n')
+  }
+  return src
+}
+
 function degradeInclude(md, token) {
   const path = token.meta && token.meta.includePath ? token.meta.includePath : ''
   const esc = md.utils.escapeHtml(path)
@@ -310,6 +330,11 @@ export function createMarkdown() {
       }
       return md.utils.escapeHtml(str)
     }
+  })
+
+  // Frontmatter is authoring metadata, not document content.
+  md.core.ruler.after('normalize', 'frontmatter_strip', (state) => {
+    state.src = stripFrontmatter(state.src)
   })
 
   md.use(taskLists, { enabled: true, label: true, labelAfter: true })
