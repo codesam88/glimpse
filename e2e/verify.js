@@ -865,6 +865,25 @@ check(
   JSON.stringify(debugFixture),
 )
 
+// Promark-style fence info (```mermaid('label', 'title')) selects the diagram
+// renderer: the args are ignored and the body renders an SVG.
+await page
+  .waitForFunction(
+    () =>
+      [...document.querySelectorAll('#rendered .diagram-placeholder[data-diagram="mermaid"] svg')].some(
+        (svg) => /Promark/.test(svg.textContent || ''),
+      ),
+    undefined,
+    { timeout: 20000 },
+  )
+  .catch(() => {})
+const promarkDiagram = await page.evaluate(() =>
+  [...document.querySelectorAll('#rendered .diagram-placeholder[data-diagram="mermaid"] svg')].some(
+    (svg) => /Promark/.test(svg.textContent || ''),
+  ),
+)
+check('promark-style mermaid fence args render an SVG', promarkDiagram)
+
 // One disabled diagram type must not abort the whole render pass: its
 // placeholder shows the verbatim source while every other type still renders.
 const diagramTypeState = () =>
@@ -917,6 +936,21 @@ check(
     mermaidDisabledSnap.mermaid.disabled === mermaidDisabledSnap.mermaid.total &&
     othersWhileMermaidOff,
   JSON.stringify(mermaidDisabledSnap),
+)
+
+// The disabled/ditaa note is a subtle neutral surface, not an amber alert.
+const bannerTone = await page.evaluate(() => {
+  const banner = document.querySelector('#rendered .ditaa-banner')
+  if (!banner) return null
+  const style = getComputedStyle(banner)
+  return { background: style.backgroundColor, color: style.color, opacity: style.opacity }
+})
+check(
+  'disabled diagram banner is a toned-down note (no amber alert styling)',
+  !!bannerTone &&
+    bannerTone.background !== 'rgb(255, 243, 205)' &&
+    Number(bannerTone.opacity) < 1,
+  JSON.stringify(bannerTone),
 )
 await chooseViewItem('action-view.diagram.mermaid')
 await page.waitForTimeout(1800)

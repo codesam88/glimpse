@@ -3,8 +3,8 @@
  */
 import { describe, it, expect } from 'vitest'
 import fc from 'fast-check'
-import { createMarkdown } from './markdown.js'
-import { sanitizeHtml } from './diagrams.js'
+import { createMarkdown, DIAGRAM_LANGS } from './markdown.js'
+import { renderDiagrams, sanitizeHtml, setDiagramTypeEnabled } from './diagrams.js'
 
 describe('markdown rendering laws', () => {
   const md = createMarkdown()
@@ -314,5 +314,90 @@ describe('markdown rendering laws', () => {
     fc.assert(fc.property(fc.string({ maxLength: 60 }), (s) => {
       return md.render(s) === md.render(s)
     }), { numRuns: 500 })
+  })
+})
+
+describe('diagram fence info', () => {
+  const md = createMarkdown()
+  const hostOf = (out) => {
+    const host = document.createElement('article')
+    host.innerHTML = out
+    return host
+  }
+  const decode = (b64) => {
+    const bin = atob(b64)
+    let pct = ''
+    for (let i = 0; i < bin.length; i++) pct += '%' + bin.charCodeAt(i).toString(16).padStart(2, '0')
+    return decodeURIComponent(pct)
+  }
+  const fence = (info, body) => '```' + info + '\n' + body + '\n```'
+
+  it('promark-style args: mermaid(...) emits a placeholder and body decodes clean', () => {
+    const body = 'flowchart TD\n  A --> B'
+    const out = md.render(fence("mermaid('figure-label', 'figure-title')", body))
+    const ph = hostOf(out).querySelector('.diagram-placeholder')
+    expect(ph).toBeTruthy()
+    expect(ph.getAttribute('data-diagram')).toBe('mermaid')
+    const decoded = decode(ph.getAttribute('data-code'))
+    expect(decoded.trim()).toBe(body)
+    expect(decoded).not.toContain('figure-label')
+    expect(decoded).not.toContain('figure-title')
+  })
+
+  it('law: every diagram lang accepts optional parenthesised args', () => {
+    const suffixes = ['', "('a','b')", '(args)', "('figure-label', 'figure-title')"]
+    fc.assert(fc.property(
+      fc.constantFrom(...DIAGRAM_LANGS),
+      fc.constantFrom(...suffixes),
+      (lang, suffix) => {
+        const out = md.render(fence(lang + suffix, 'body'))
+        const ph = hostOf(out).querySelector('.diagram-placeholder')
+        if (!ph) return false
+        const decoded = decode(ph.getAttribute('data-code') || '')
+        return (
+          ph.getAttribute('data-diagram') === lang.toLowerCase() &&
+          decoded.trim() === 'body' &&
+          !decoded.includes('figure-label') &&
+          !decoded.includes("'a'")
+        )
+      },
+    ), { numRuns: 200 })
+  })
+
+  it('law: non-diagram fences never emit a placeholder, with or without args', () => {
+    fc.assert(fc.property(
+      fc.constantFrom('javascript', 'python', 'text', 'notadiagram'),
+      fc.constantFrom('', "('a','b')", '(x)'),
+      (lang, suffix) => {
+        const out = md.render(fence(lang + suffix, 'body'))
+        return !out.includes('diagram-placeholder') && out.includes('<pre')
+      },
+    ), { numRuns: 100 })
+  })
+
+  it('whitespace attributes after a diagram lang still emit a placeholder', () => {
+    const out = md.render(fence('mermaid {#fig .wide}', 'graph TD\n  A --> B'))
+    const ph = hostOf(out).querySelector('.diagram-placeholder')
+    expect(ph).toBeTruthy()
+    expect(ph.getAttribute('data-diagram')).toBe('mermaid')
+  })
+})
+
+describe('disabled diagram banner', () => {
+  it('renders the shared ditaa-banner note class', async () => {
+    const host = document.createElement('article')
+    const ph = document.createElement('div')
+    ph.className = 'diagram-placeholder'
+    ph.setAttribute('data-diagram', 'nomnoml')
+    ph.setAttribute('data-code', btoa('verbatim source'))
+    host.appendChild(ph)
+    setDiagramTypeEnabled('nomnoml', false)
+    try {
+      await renderDiagrams(host)
+    } finally {
+      setDiagramTypeEnabled('nomnoml', true)
+    }
+    expect(ph.querySelector('.ditaa-banner')).not.toBeNull()
+    expect(ph.querySelector('pre code').textContent).toBe('verbatim source')
   })
 })
