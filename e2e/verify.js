@@ -766,6 +766,46 @@ await page.waitForTimeout(1200)
 const acceptSelText = (await page.locator('#rendered').textContent()) || ''
 check('Accept sel applies to the rendered selection', !acceptSelText.includes('gone') && acceptSelText.includes('alpha') && acceptSelText.includes('omega'), acceptSelText.trim())
 
+// ADV-SELECT-03: included content carries the included file's own 0-based
+// line numbers. A parent block whose next element in document order sits
+// inside an .include-root must not borrow that coordinate space when
+// blockSourceRange computes the block's end line — otherwise the chunk
+// truncates to the block's first line, Accept sel reports "no CriticMarkup in
+// selection", and the mark on the continuation line survives. The trailing
+// include reproduces the polluting next-element (its heading is line 0).
+const includeRangePath = _join(reviewDir, 'include-range.md')
+const includeRangeDoc = [
+  '# Range',
+  '',
+  'lead paragraph',
+  '',
+  '[!include-headings.md]',
+  '',
+  'after line one',
+  'after line two {--gone--} tail',
+  '',
+  '[!include-headings.md]',
+  '',
+].join('\n')
+_ws(includeRangePath, includeRangeDoc)
+await page.locator('input[type=file]').setInputFiles(includeRangePath)
+await page.waitForSelector('#rendered .include-root', { timeout: 15000 })
+await page.waitForTimeout(1200)
+const includeRangeRoots = await page.locator('#rendered .include-root').count()
+await page.locator('#rendered p').filter({ hasText: 'after line two' }).click()
+await page.waitForTimeout(200)
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover [data-testid="action-review.acceptSel"]').click()
+await page.waitForTimeout(1200)
+const includeRangeAfter = (await page.evaluate(() => window.getSourceText())) || ''
+const includeRangeExpected = includeRangeDoc.replace('after line two {--gone--} tail', 'after line two  tail')
+check(
+  'Accept sel next to an include transforms only its own block',
+  includeRangeRoots === 2 && includeRangeAfter === includeRangeExpected,
+  `roots=${includeRangeRoots} source=${JSON.stringify(includeRangeAfter)}`,
+)
+
 // SNAPSHOT-STALE-01: a successful Accept sel re-renders `{@html html}` and
 // detaches the previously snapshotted block node. The snapshot must be
 // invalidated, otherwise a later Accept sel with no live selection falls back
