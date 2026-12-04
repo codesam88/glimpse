@@ -1,5 +1,5 @@
 // @ts-check
-// Pure-text helpers for CriticMarkup accept/reject and editor wrapping.
+// Pure-text helpers for CriticMarkup accept/reject and preview marking.
 // Kept DOM-free so they can be unit-checked with plain Node.
 
 /**

@@ -564,8 +564,21 @@ const ta = page.locator('.comment-text-input').first()
 await ta.fill('new idea')
 await page.locator('[data-testid="comment-dialog-ok"]').click()
 await page.waitForTimeout(1000)
-const srcText = await page.locator('#rendered').textContent()
-check('insert dialog inserts ++new idea++', (srcText || '').includes('++new idea++'), '')
+const insertDlgSource = (await page.evaluate(() => window.getSourceText())) || ''
+check('insert dialog writes braced source {++new idea++}', insertDlgSource.includes('{++new idea++}'), JSON.stringify(insertDlgSource))
+const insertDlgIns = await page.locator('#rendered ins').filter({ hasText: 'new idea' }).count()
+check('insert dialog renders <ins>new idea</ins>', insertDlgIns > 0, `ins=${insertDlgIns}`)
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('[data-testid="action-review.acceptAll"]').click()
+await page.waitForTimeout(800)
+const insertDlgAccepted = (await page.locator('#rendered').textContent()) || ''
+const insertDlgInsAfter = await page.locator('#rendered ins').count()
+check(
+  'insert dialog accept-all collapses insert to plain text',
+  insertDlgAccepted.includes('new idea') && !insertDlgAccepted.includes('++') && insertDlgInsAfter === 0,
+  `ins=${insertDlgInsAfter} text=${JSON.stringify(insertDlgAccepted.slice(0, 90))}`,
+)
 
 // Comment dialog flow (author pre-fill/persist, cancel, reply) — reuse note mode.
 await page.locator('[data-testid="action-review.comment"]').click()
@@ -721,8 +734,21 @@ await page.evaluate(() => {
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
 await page.waitForTimeout(1200)
 const insertSelNoDialog = !(await page.locator('.dialog-backdrop').first().isVisible().catch(() => false))
-const insertSelText = (await page.locator('#rendered').textContent()) || ''
-check('insert mode by selection wraps ++beta++ without dialog', insertSelNoDialog && insertSelText.includes('++beta++'), `noDialog=${insertSelNoDialog} text=${insertSelText.includes('++beta++')}`)
+const insertSelSource = (await page.evaluate(() => window.getSourceText())) || ''
+check('insert mode by selection writes braced source {++beta++}', insertSelNoDialog && insertSelSource.includes('{++beta++}'), `noDialog=${insertSelNoDialog} source=${JSON.stringify(insertSelSource)}`)
+const insertSelIns = await page.locator('#rendered ins').filter({ hasText: 'beta' }).count()
+check('insert mode by selection renders <ins>beta</ins>', insertSelIns > 0, `ins=${insertSelIns}`)
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('[data-testid="action-review.acceptAll"]').click()
+await page.waitForTimeout(800)
+const insertSelAccepted = (await page.locator('#rendered').textContent()) || ''
+const insertSelInsAfter = await page.locator('#rendered ins').count()
+check(
+  'insert mode by selection accept-all collapses insert to plain text',
+  insertSelAccepted.includes('beta') && !insertSelAccepted.includes('++') && insertSelInsAfter === 0,
+  `ins=${insertSelInsAfter} text=${JSON.stringify(insertSelAccepted.slice(0, 90))}`,
+)
 
 // Accept sel works from the rendered view: select a block, then Review >
 // Accept sel. It must not dead-end now that the editor is gone.
