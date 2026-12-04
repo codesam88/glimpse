@@ -121,6 +121,13 @@ mindmap
       katex
 ```
 
+## Promark-style fence args
+
+```mermaid('glimpse-fixture', 'Fixture diagram')
+flowchart LR
+  P[Promark] --> Q[Args ignored]
+```
+
 ## PlantUML sequence
 
 ```plantuml

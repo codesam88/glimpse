@@ -11,9 +11,18 @@ import { stripNestedComments } from './comments.js'
 
 import 'katex/dist/katex.min.css'
 
-const DIAGRAM_LANGS = new Set([
+export const DIAGRAM_LANGS = new Set([
   'mermaid', 'plantuml', 'puml', 'dot', 'graphviz', 'wavedrom', 'nomnoml', 'ditaa'
 ])
+
+// Fence info may be followed by markdown-it whitespace attributes
+// (```dot {#id}) or Promark-style parenthesised args
+// (```mermaid('label', 'title')). Only the leading identifier selects the
+// renderer; trailing args are ignored (never injected into the HTML).
+function diagramLang(info) {
+  const m = /^\s*([A-Za-z0-9_-]+)/.exec(info || '')
+  return m ? m[1].toLowerCase() : ''
+}
 
 function sourceLinePlugin(md) {
   md.core.ruler.after('inline', 'source_line', (state) => {
@@ -33,7 +42,7 @@ function diagramPlugin(md) {
   const defaultFence = md.renderer.rules.fence
   md.renderer.rules.fence = (tokens, idx, options, env, self) => {
     const token = tokens[idx]
-    const lang = (token.info || '').trim().split(/\s+/)[0].toLowerCase()
+    const lang = diagramLang(token.info)
     if (DIAGRAM_LANGS.has(lang)) {
       const code = token.content
       const id = 'diag-' + Math.random().toString(36).slice(2)
