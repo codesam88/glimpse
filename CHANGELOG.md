@@ -7,6 +7,14 @@ All notable changes to Glimpse. Format based on
 
 ### Fixed
 
+- **Toolbar tooltips leave no stale box** — the quickbar used native `title`
+  tooltips, whose WebKitGTK windows left dark frames behind. All quickbar
+  controls now share one CSS-only tooltip (`data-tip`, no JS, no new deps)
+  with keyboard (`focus-visible`) support and full `aria-label` coverage.
+- **Toolbar reorganised** — Back/Forward lead at the very left with Open/Save
+  as one navigation group; the URI field flexes between the icon groups
+  (200px floor, ellipsis); review actions, zoom stepper and sidebar form a
+  right hotbar. Icons are slightly larger with denser padding.
 - **Promark-style diagram fences** — fences like
   ```` ```mermaid('label', 'title') ```` now render as diagrams; trailing
   parenthesised args and whitespace attributes are ignored for rendering.
