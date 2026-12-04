@@ -1208,7 +1208,7 @@
 
   function blockSourceRange(blockEl) {
     const startLine = parseInt(blockEl.getAttribute('data-source-line'), 10)
-    const all = Array.from(previewEl.querySelectorAll('[data-source-line]'))
+    const all = Array.from(previewEl.querySelectorAll('[data-source-line]')).filter((el) => !el.closest('.include-root'))
     const idx = all.indexOf(blockEl)
     let endLine = text.split('\n').length
     if (idx >= 0 && idx < all.length - 1) {
