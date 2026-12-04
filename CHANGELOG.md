@@ -7,6 +7,11 @@ All notable changes to Glimpse. Format based on
 
 ### Fixed
 
+- **Promark-style diagram fences** — fences like
+  ```` ```mermaid('label', 'title') ```` now render as diagrams; trailing
+  parenthesised args and whitespace attributes are ignored for rendering.
+- **Disabled diagram note toned down** — the disabled/ditaa banner is now a
+  subtle neutral surface note instead of a strong amber alert.
 - **Diagrams in transcluded content** — markdown and `.mmd` includes are
   injected after the first render pass, so their diagram placeholders were
   never processed and stayed blank. A second pass renders included diagrams;
