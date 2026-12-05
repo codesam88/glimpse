@@ -9,6 +9,7 @@
   // transclude runtime uses fillIncludes (no text expansion)
   import { replaceOuterContent, removeOuter, insertReplyInside, parseCommentTree, ownCommentText, findCommentNodeAtOffset, findOuterAt, flattenComments, replaceObsidianAt, removeObsidianAt, maskCodeBlocks } from './lib/comments.js'
   import { includeTraversalError, includeSizeError, includeInnerMarkdown, includeNestedBaseDir } from './lib/includes.js'
+  import { buildVirtualDoc, resolveAllSourceLines } from './lib/virtualDoc.js'
   import { getDefaults, findAction, mergeBindings } from './lib/keymap.js'
   import Icon from './lib/Icon.svelte'
   import Menu from './lib/Menu.svelte'
@@ -43,6 +44,12 @@
   let commentItems = []
   let flatCommentItems = []
   let activeHeadingLine = null
+  // Composite virtual document: flattened (path, srcLine) mapping for the
+  // parent plus transcluded includes. Phase 1 consumers: outline highlight
+  // and click-to-heading only (vLine space). Anchors/comments stay on the old
+  // parent-coordinate path until Phases 2–3.
+  let virtualDoc = null
+  let virtualDocKey = ''
   // sidebar comment editing
   let editingCommentId = null
   let commentDialog = null
@@ -144,7 +151,12 @@
     if (root) {
       await renderDiagrams(root)
       const included = await fillIncludes(root, 0, new Set(), baseDir)
-      currentIncludedPaths = included
+      currentIncludedPaths = included.paths
+      // Single writer, atomic swap: build the full snapshot off to the side,
+      // then swap the reference. Rebuild is O(total lines), already bounded
+      // by the depth-5 / 512 KB / cycle guards. Skipped when neither the
+      // parent nor any include text changed (hash memo, like lastHash).
+      rebuildVirtualDoc(source, included.tree)
       // Included markdown/.mmd is injected after the first pass; render the
       // placeholders it introduced (already-rendered ones are skipped).
       await renderDiagrams(root)
@@ -173,9 +185,48 @@
   function baseOf(p) { const parts = p.split(/[\\/]/); return parts[parts.length - 1] }
 
   // scroll sync helpers
+  // Composite rebuild trigger: every path that can desync the map rebuilds
+  // it from the already-fetched include texts (no re-read here).
+  function rebuildVirtualDoc(source, tree) {
+    const childHashes = []
+    const collect = (nodes) => {
+      for (const n of nodes || []) {
+        childHashes.push(n.path + ':' + (typeof n.srcText === 'string' ? hashText(n.srcText) : 'err:' + (n.error || '')))
+        collect(n.children)
+      }
+    }
+    collect(tree)
+    const key = hashText(source) + '|' + childHashes.join(',')
+    if (virtualDoc && key === virtualDocKey) return
+    virtualDoc = buildVirtualDoc(source, tree || [], currentPath || 'parent')
+    virtualDocKey = key
+  }
+
   function getPreviewTopSourceLine() {
     if (!previewEl) return null
     const rect = previewEl.getBoundingClientRect()
+    // Phase 1: resolve in virtual-line space via the data-virtual-line tags
+    // refreshSidebar stamps (parent elements: identity; included: looked up
+    // through the owning segment). Falls back to the old parent-coordinate
+    // scan when no tags exist yet.
+    const tagged = Array.from(previewEl.querySelectorAll('[data-source-line][data-virtual-line]'))
+    if (tagged.length) {
+      let best = null
+      for (const el of tagged) {
+        const r = el.getBoundingClientRect()
+        if (r.top >= rect.top - 2) { best = el; break }
+      }
+      if (!best) best = tagged[tagged.length - 1]
+      if (!best) return null
+      const vLine = parseInt(best.getAttribute('data-virtual-line'), 10)
+      // Comment consumers stay on the old parent-coordinate path: inside an
+      // include the placeholder's parent line is the stable equivalent.
+      const ir = best.closest('.include-root')
+      const line = ir
+        ? parseInt(ir.getAttribute('data-include-line'), 10)
+        : parseInt(best.getAttribute('data-source-line'), 10)
+      return { el: best, line, vLine }
+    }
     const els = Array.from(previewEl.querySelectorAll('[data-source-line]')).filter((el) => !el.closest('.include-root'))
     let best = null
     for (const el of els) {
@@ -184,7 +235,7 @@
     }
     if (!best && els.length) best = els[els.length - 1]
     if (!best) return null
-    return { el: best, line: parseInt(best.getAttribute('data-source-line'), 10) }
+    return { el: best, line: parseInt(best.getAttribute('data-source-line'), 10), vLine: parseInt(best.getAttribute('data-source-line'), 10) }
   }
 
   function captureAnchor() {
@@ -245,12 +296,14 @@
     if (!previewEl) return
     const info = getPreviewTopSourceLine()
     const topLine = info && !isNaN(info.line) ? info.line : 0
+    const topVLine = info && info.vLine != null && !isNaN(info.vLine) ? info.vLine : topLine
     let activeH = null
     for (const h of outlineItems) {
-      if (h.line <= topLine + 1) activeH = h
+      if (h.vLine == null || isNaN(h.vLine)) continue
+      if (h.vLine <= topVLine + 1) activeH = h
       else break
     }
-    activeHeadingLine = activeH ? activeH.line : (outlineItems.length ? outlineItems[0].line : null)
+    activeHeadingLine = activeH ? activeH.vLine : (outlineItems.length ? outlineItems[0].vLine : null)
     let activeC = null
     for (const c of commentItems) {
       if (c.line <= topLine + 1) activeC = c
@@ -269,13 +322,49 @@
       activeCommentId = null
       return
     }
-    outlineItems = Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6')).map((h, i) => ({
-      id: 'h-' + i,
-      level: parseInt(h.tagName.slice(1), 10),
-      text: (h.textContent || '').trim(),
-      line: parseInt(h.getAttribute('data-source-line'), 10),
-      el: h,
-    }))
+    // Phase 1: one pass over every positioned element. Tag each with its
+    // virtual line (parent: identity; included: owning segment lookup) and
+    // build the outline from the DOM headings in document order — which is
+    // the virtual order — resolving each to its vLine with per-(path,srcLine)
+    // occurrence counting so duplicate includes join correctly. A single
+    // shared occurrence map keeps element tags and outline joins consistent.
+    const vd = virtualDoc
+    const occ = new Map()
+    const headItems = []
+    let hi = 0
+    for (const el of root.querySelectorAll('[data-source-line]')) {
+      const src = parseInt(el.getAttribute('data-source-line'), 10)
+      let vLine = null
+      let path = null
+      if (!isNaN(src)) {
+        const ir = el.closest('.include-root')
+        path = ir ? ir.getAttribute('data-include-path') : (vd ? vd.path : null)
+        if (vd && path) {
+          const key = path + '\n' + src
+          const n = occ.get(key) || 0
+          occ.set(key, n + 1)
+          const all = resolveAllSourceLines(vd, path, src)
+          if (all.length) vLine = all[Math.min(n, all.length - 1)]
+        } else if (!vd) {
+          vLine = src
+        }
+        if (vLine != null) el.setAttribute('data-virtual-line', String(vLine))
+        else el.removeAttribute('data-virtual-line')
+      }
+      if (/^H[1-6]$/.test(el.tagName)) {
+        headItems.push({
+          id: 'h-' + (hi++),
+          level: parseInt(el.tagName.slice(1), 10),
+          text: (el.textContent || '').trim(),
+          line: isNaN(src) ? 0 : src,
+          vLine,
+          path,
+          srcLine: isNaN(src) ? 0 : src,
+          el,
+        })
+      }
+    }
+    outlineItems = headItems
     let idx = 0
     const topCards = []
     const criticRoots = parseCommentTree(text)
@@ -374,7 +463,7 @@
       return out
     }
     flatCommentItems = flatten(commentItems)
-    activeHeadingLine = outlineItems.length ? outlineItems[0].line : null
+    activeHeadingLine = outlineItems.length ? outlineItems[0].vLine : null
     activeCommentId = commentItems.length ? commentItems[0].id : null
     updateSidebarActive()
   }
@@ -384,7 +473,7 @@
     const previewRect = previewEl.getBoundingClientRect()
     const r = item.el.getBoundingClientRect()
     previewEl.scrollTop += r.top - previewRect.top - 8
-    activeHeadingLine = item.line
+    activeHeadingLine = item.vLine
   }
 
   function scrollToComment(item) {
@@ -948,6 +1037,7 @@
 
   async function fillIncludes(root, depth, visited, baseDir) {
     const collected = []
+    const tree = []
     const placeholders = Array.from(root.querySelectorAll('.include-placeholder'))
     for (const ph of placeholders) {
       if (ph.dataset.filled === '1') continue
@@ -956,6 +1046,15 @@
       let lineNo = ph.getAttribute('data-include-line') || '0'
       if (!lineNo || lineNo === 'undefined' || lineNo === 'null') lineNo = '0'
       const resolved = resolvePathAgainst(baseDir, rawPath)
+      const parentLine = parseInt(lineNo, 10)
+      const node = {
+        path: resolved,
+        parentLine: isNaN(parentLine) ? 0 : parentLine,
+        srcText: null,
+        error: null,
+        children: [],
+      }
+      tree.push(node)
       const container = document.createElement('div')
       container.className = 'include-root'
       container.setAttribute('data-include-path', resolved)
@@ -976,6 +1075,7 @@
 
       const traversalError = includeTraversalError(resolved, visited, depth)
       if (traversalError) {
+        node.error = traversalError
         container.setAttribute('data-include-error', traversalError)
         const msg = document.createElement('div')
         msg.textContent = traversalError
@@ -986,11 +1086,13 @@
         try { content = await readFileForInclude(resolved) } catch (e) { err = e }
         const sizeError = err ? null : includeSizeError(resolved, content)
         if (err) {
+          node.error = 'could not read: ' + resolved
           container.setAttribute('data-include-error', 'could not read: ' + resolved)
           const msg = document.createElement('div')
           msg.textContent = 'could not read: ' + resolved
           container.appendChild(msg)
         } else if (sizeError) {
+          node.error = sizeError
           container.setAttribute('data-include-error', sizeError)
           const msg = document.createElement('div')
           msg.textContent = sizeError
@@ -1004,7 +1106,9 @@
           const innerDiv = document.createElement('div')
           innerDiv.innerHTML = sanitizeHtml(innerHtml)
           const nestedIncluded = await fillIncludes(innerDiv, depth + 1, nestedVisited, nestedBaseDir)
-          collected.push(resolved, ...nestedIncluded)
+          node.srcText = content
+          node.children = nestedIncluded.tree
+          collected.push(resolved, ...nestedIncluded.paths)
           while (innerDiv.firstChild) container.appendChild(innerDiv.firstChild)
         }
       }
@@ -1012,7 +1116,7 @@
       ph.replaceWith(container)
     }
     // nested placeholders inside replaced containers already filled; but placeholders in root only
-    return collected
+    return { paths: collected, tree }
   }
 
   async function handleLinkedDocument(resolved, src, renderOnly) {
@@ -2159,9 +2263,10 @@
                 <li class="outline-item" style="padding-left: {(item.level - 1) * 0.75}rem">
                   <button
                     class="outline-link"
-                    class:active={item.line === activeHeadingLine}
+                    class:active={item.vLine != null && item.vLine === activeHeadingLine}
                     data-testid="outline-item"
                     data-line={item.line}
+                    data-vline={item.vLine}
                     on:click={() => scrollToHeading(item)}
                   >
                     {item.text}
