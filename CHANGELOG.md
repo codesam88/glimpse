@@ -45,8 +45,9 @@ All notable changes to Glimpse. Format based on
   keyboard-only (Ctrl+H/N/D); the toolbar icons and Review menu ran
   editor-selection wraps instead, so marking text in the preview did nothing
   in preview view. Quickbar icons and the Review menu now enter the
-  preview-marking modes (icons toggle); the editor-selection wrap (incl. Insert)
-  stays available in the quickbar and Review menu as "(editor)" items.
+  preview-marking modes (icons toggle); all markup is applied to the rendered
+  preview and mapped back onto source lines (reader with review functions,
+  no editor view).
 - **Transclusion ordering** — a `[!file.md]` / `[file.md]` include written
   mid-paragraph, inside a list item or inside a blockquote now renders its
   content as a block **at the anchor position**; previously the placeholder

@@ -1,8 +1,8 @@
 ---
-status: in-progress
+status: done
 priority: p1
 area: review-editor
-gate: trixie-install-test pending (CI builds, manual install check by user)
+gate: superseded — split view removed (reader-with-review direction, see .plan/composite-document-model.md §7); trixie-install-test gate closed with the design
 ---
 
 # Review + split-view editor (CriticMarkup + CodeMirror 6)
