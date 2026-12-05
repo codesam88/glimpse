@@ -1660,14 +1660,21 @@
     // load keybinding overrides
     try {
       const stored = localStorage.getItem('keybindings')
-      if (stored) bindings = mergeBindings(getDefaults(), JSON.parse(stored))
+      if (stored) {
+        bindings = mergeBindings(getDefaults(), JSON.parse(stored))
+        // Prune retired ids the merge dropped so a stale profile cannot
+        // resurrect them on the next boot.
+        try { localStorage.setItem('keybindings', JSON.stringify(bindings)) } catch {}
+      }
     } catch (e) { console.warn('keybindings load failed', e) }
 
     // config surface (V1)
     window.setKeybinding = (actionId, keys) => {
+      const known = getDefaults()
+      if (!Object.prototype.hasOwnProperty.call(known, actionId)) return bindings
       const next = { ...bindings }
       next[actionId] = Array.isArray(keys) ? keys : (keys ? [keys] : [])
-      bindings = mergeBindings(getDefaults(), next)
+      bindings = mergeBindings(known, next)
       try { localStorage.setItem('keybindings', JSON.stringify(bindings)) } catch {}
       persist('keybindings', bindings)
       return bindings

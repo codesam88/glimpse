@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import fc from 'fast-check'
-import { getDefaults, findAction, mergeBindings, specMatchesEvent } from './keymap.js'
+import { DEFAULT_BINDINGS, getDefaults, findAction, mergeBindings, specMatchesEvent } from './keymap.js'
 
 describe('keymap laws', () => {
   it('case-insensitivity: Ctrl+<letter> matches regardless of case', () => {
@@ -58,6 +58,33 @@ describe('keymap laws', () => {
     const merged = mergeBindings(defs, { 'zoom.in': ['Ctrl+q'] })
     expect(merged['zoom.out']).toEqual(defs['zoom.out'])
     expect(merged['sidebar.toggle']).toEqual(defs['sidebar.toggle'])
+  })
+
+  it('allowlist law: unknown override ids are dropped', () => {
+    fc.assert(fc.property(fc.string({ minLength: 1 }).filter((s) => !(s in DEFAULT_BINDINGS)), (unknownId) => {
+      const merged = mergeBindings(getDefaults(), { [unknownId]: ['Ctrl+9'] })
+      return !(unknownId in merged) && Object.keys(merged).every((k) => k in DEFAULT_BINDINGS)
+    }), { numRuns: 200 })
+  })
+
+  it('allowlist law: a stale profile cannot resurrect retired ids', () => {
+    const stale = {
+      'view.toggleSplit': ['Ctrl+p'],
+      'view.split': ['Ctrl+Shift+p'],
+      'zoom.in': ['Ctrl+='],
+    }
+    const merged = mergeBindings(getDefaults(), stale)
+    expect(Object.keys(merged).sort()).toEqual(Object.keys(DEFAULT_BINDINGS).sort())
+    expect(merged['view.toggleSplit']).toBe(undefined)
+    expect(merged['view.split']).toBe(undefined)
+    expect(merged['zoom.in']).toEqual(['Ctrl+='])
+  })
+
+  it('allowlist law: known overrides still apply and unknown siblings are ignored', () => {
+    const merged = mergeBindings(getDefaults(), { 'zoom.in': ['Ctrl+q'], 'view.toggleSplit': ['Ctrl+p'] })
+    expect(merged['zoom.in']).toEqual(['Ctrl+q'])
+    expect(merged['zoom.out']).toEqual(DEFAULT_BINDINGS['zoom.out'])
+    expect('view.toggleSplit' in merged).toBe(false)
   })
 
   it('reader contract: the retired split-view binding is gone', () => {
