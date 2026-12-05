@@ -180,11 +180,14 @@ export function findAction(bindings, e) {
  */
 export function mergeBindings(base, overrides) {
   /** @type {KeyBindings} */
-  /** @type {KeyBindings} */
   const out = {}
   for (const k of Object.keys(base || {})) out[k] = [...(base[k] || [])]
   if (overrides && typeof overrides === 'object') {
     for (const k of Object.keys(overrides)) {
+      // Stored profiles can predate a retired action. Only ids the registry
+      // still knows about may enter the live map, so getKeybindings() can
+      // never resurrect a removed chord.
+      if (!Object.prototype.hasOwnProperty.call(out, k)) continue
       out[k] = Array.isArray(overrides[k]) ? [...overrides[k]] : (overrides[k] ? [overrides[k]] : [])
     }
   }

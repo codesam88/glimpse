@@ -94,6 +94,13 @@ const retiredBindings = await page.evaluate(() => {
   return b ? Object.keys(b).filter((k) => k === 'view.toggleSplit' || k === 'view.split') : ['no getKeybindings']
 })
 check('no split-view keybinding is registered', retiredBindings.length === 0, JSON.stringify(retiredBindings))
+const refusedBinding = await page.evaluate(() => {
+  if (typeof window.setKeybinding !== 'function') return ['no setKeybinding']
+  window.setKeybinding('view.toggleSplit', ['Ctrl+p'])
+  const b = window.getKeybindings()
+  return Object.keys(b).filter((k) => k === 'view.toggleSplit' || k === 'view.split')
+})
+check('setKeybinding refuses a retired id', refusedBinding.length === 0, JSON.stringify(refusedBinding))
 // The retired Ctrl+P chord must be inert: a synthetic keydown never opens an
 // editor and changes no layout.
 await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', code: 'KeyP', ctrlKey: true, bubbles: true })))
@@ -1212,6 +1219,16 @@ check(
 )
 
 // Persistence across a restart: preset + mode come back from localStorage.
+// Seed a pre-removal profile: retired ids must be pruned on load and the
+// cleaned map written back so the stale keys cannot return on the next boot.
+await page.evaluate(() => {
+  const current = typeof window.getKeybindings === 'function' ? window.getKeybindings() : {}
+  localStorage.setItem('keybindings', JSON.stringify({
+    ...current,
+    'view.toggleSplit': ['Ctrl+p'],
+    'view.split': ['Ctrl+Shift+p'],
+  }))
+})
 await page.reload({ waitUntil: 'networkidle' })
 await page.waitForSelector('#rendered', { timeout: 15000 })
 await page.waitForFunction(() => document.querySelectorAll('#rendered svg').length > 0, { timeout: 20000 })
@@ -1225,6 +1242,20 @@ check(
   'appearance persists across reload (preset + dark mode)',
   persisted.theme === 'terminus' && persisted.mode === 'dark' && persisted.scheme === 'dark',
   JSON.stringify(persisted),
+)
+const cleanedBindings = await page.evaluate(() => {
+  const keys = Object.keys(window.getKeybindings ? window.getKeybindings() : {})
+  const stored = localStorage.getItem('keybindings') || ''
+  return {
+    retiredKeys: keys.filter((k) => k === 'view.toggleSplit' || k === 'view.split'),
+    storedRetired: /view\.(toggleSplit|split)/.test(stored),
+    storedHasKnown: /"zoom\.in"/.test(stored),
+  }
+})
+check(
+  'stale keybinding ids are pruned on load and re-persisted',
+  cleanedBindings.retiredKeys.length === 0 && !cleanedBindings.storedRetired && cleanedBindings.storedHasKnown,
+  JSON.stringify(cleanedBindings),
 )
 
 // Menu contract: selection is single-choice and signalled by the checkmark
