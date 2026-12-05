@@ -7,6 +7,11 @@ All notable changes to Glimpse. Format based on
 
 ### Fixed
 
+- **Frontmatter shown, not hidden** — a leading YAML frontmatter block now
+  renders as a small verbatim section at the top of the document instead of
+  disappearing. The `---` delimiters are structural and excluded; the source
+  file keeps the metadata verbatim so saves never lose it. A frontmatter-only
+  file still opens as "nothing to read".
 - **Reader, not an editor** — the CodeMirror editor pane and split view are
   gone; Glimpse is a reader with Acrobat-style review. Markup is made on the
   rendered view and written back to the source file; autosave, conflict
