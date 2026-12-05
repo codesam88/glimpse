@@ -20,6 +20,7 @@ audit:
 	cd src-tauri && cargo deny check licenses bans sources
 	node scripts/check-licenses.mjs
 	cd src-tauri && cargo audit || true
+	npm --prefix web audit
 
 # Full gate suite: static + runtime + audits
 verify: check test audit
