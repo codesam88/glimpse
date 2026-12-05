@@ -1154,6 +1154,10 @@ await page.locator('.menu-popover .menu-item').filter({ hasText: 'Show HTML comm
 await page.waitForTimeout(1200)
 const htmlCardsOn = await page.locator('.comment-card').filter({ hasText: 'html comment' }).count()
 check('toggle HTML on: HTML card appears', htmlCardsOn >= 1, `${htmlCardsOn}`)
+// Masking invariant: an HTML-comment *example* inside an inline code span is
+// not a comment, while the real comment on its own line still is.
+const inlineHtmlCards = await page.locator('.comment-card').filter({ hasText: 'hidden comment' }).count()
+check('HTML comments: inline code sample does not become a card', inlineHtmlCards === 0, `${inlineHtmlCards}`)
 
 // HTML card has no Edit affordance
 const htmlCard = page.locator('.comment-card').filter({ hasText: 'html comment' }).first()
