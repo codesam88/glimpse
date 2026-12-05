@@ -31,7 +31,7 @@ compatibility guide.
 | GitHub alerts | `> [!NOTE]` | yes | no | **no (gap)** | not implemented |
 | CriticMarkup | `{++ ++}`, `{-- --}`, `{== ==}`, `{>> <<}`, `{~~ ~> ~~}` | no | no | yes (Glimpse) | review transforms; comments (`{>> <<}`) render as a marker chip only (text lives in the comments sidebar); all new markup created by Glimpse is CriticMarkup (`{++ ++}` insert, `{-- --}` delete, `{== ==}` highlight, `{>> <<}` comment); sidebar visibility toggled by "Show CriticMarkup comments" (default on) |
 | Transclusion | `[!path.md]` or `[path.md]` (single-bracket forms embed) | no | no | yes (Glimpse) | single bracket = embed (`!` optional, Obsidian-style); labeled `[text](path.md)` = link; renders as a block at the anchor, degrades to a link inside headings/tables/inline emphasis |
-| Heading anchors | `{#id}` | no | yes | yes | pandoc subset |
+| Heading anchors | `{#id}` | no | yes | yes | explicit ids used verbatim and case-sensitive; pandoc subset |
 | Diagrams | fenced mermaid/plantuml/etc. | no | no | yes (Glimpse) | rendered client-side; fence info may carry whitespace attributes or Promark-style `('label','title')` args, ignored for rendering |
 | Frontmatter | `---` YAML | no | yes | stripped (not rendered) | a leading `---` … `---` block closed within the first 50 lines is removed before rendering; the source file keeps it verbatim |
 | Obsidian comments | `%% ... %%`, `%%%% ... %%%%` | no | no | read/edit compat only (never created by Glimpse) | muted spans; sidebar visibility toggled by "Show Obsidian %% comments" (default on) |

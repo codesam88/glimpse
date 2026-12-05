@@ -79,6 +79,44 @@ describe('markdown rendering laws', () => {
     expect(() => md.render('# H {#}{#}{#garbage')).not.toThrow()
   })
 
+  it('heading {#id}: explicit id is verbatim, case preserved (pandoc)', () => {
+    const out = md.render('## headline {#REQID-EFDC-FMEB}')
+    expect(out).toContain('id="REQID-EFDC-FMEB"')
+    expect(out).not.toContain('id="reqid-efdc-fmeb"')
+    expect(out).not.toContain('{#REQID-EFDC-FMEB}')
+    expect(out).toContain('>headline</h2>')
+  })
+
+  it('heading {#id}: explicit-id anchor link resolves case-sensitively', () => {
+    const out = md.render('## Target {#REQID-ABC}\n\n[jump](#REQID-ABC)')
+    const host = document.createElement('article')
+    host.innerHTML = out
+    document.body.appendChild(host)
+    try {
+      const link = host.querySelector('a[href="#REQID-ABC"]')
+      expect(link).not.toBeNull()
+      const target = document.getElementById('REQID-ABC')
+      expect(target).not.toBeNull()
+      expect(target.tagName).toBe('H2')
+    } finally {
+      host.remove()
+    }
+  })
+
+  it('heading {#id}: duplicate explicit ids dedupe case-sensitively (-1)', () => {
+    const out = md.render('# A {#REQID-ABC}\n\n# B {#REQID-ABC}\n\n# C {#reqid-abc}')
+    expect(out).toContain('id="REQID-ABC"')
+    expect(out).toContain('id="REQID-ABC-1"')
+    // A different case is a different explicit id: not deduped.
+    expect(out).toContain('id="reqid-abc"')
+    expect(out).not.toContain('id="reqid-abc-1"')
+  })
+
+  it('heading {#id}: lowercase explicit and auto-slug unchanged', () => {
+    expect(md.render('# H {#lower-case}')).toContain('id="lower-case"')
+    expect(md.render('# Mixed Case Heading')).toContain('id="mixed-case-heading"')
+  })
+
   it('sanitize: script removed', () => {
     const raw = md.render('<script>alert(1)</script>')
     const clean = sanitizeHtml(raw)
