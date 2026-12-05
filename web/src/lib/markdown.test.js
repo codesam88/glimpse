@@ -3,7 +3,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import fc from 'fast-check'
-import { createMarkdown, DIAGRAM_LANGS, stripFrontmatter } from './markdown.js'
+import { createMarkdown, DIAGRAM_LANGS, isFrontmatterOnly, stripFrontmatter } from './markdown.js'
 import { renderDiagrams, sanitizeHtml, setDiagramTypeEnabled } from './diagrams.js'
 
 describe('markdown rendering laws', () => {
@@ -383,24 +383,59 @@ describe('diagram fence info', () => {
   })
 })
 
-describe('frontmatter stripping', () => {
+describe('frontmatter rendering', () => {
   const md = createMarkdown()
+  const hostOf = (out) => {
+    const host = document.createElement('article')
+    host.innerHTML = out
+    return host
+  }
 
-  it('strips a leading YAML block: no yaml text, no leading hr', () => {
+  it('renders a leading YAML block as a small verbatim section', () => {
     const out = md.render('---\ntitle: Fixture\ntags: [a, b]\n---\n\n# Glimpse fixture\n')
-    expect(out).not.toContain('title: Fixture')
-    expect(out).not.toContain('tags:')
+    const box = hostOf(out).querySelector('.frontmatter')
+    expect(box).toBeTruthy()
+    expect(box.querySelector('pre').textContent).toBe('title: Fixture\ntags: [a, b]')
+    // Delimiters are structural, not content.
+    expect(box.textContent).not.toContain('---')
     expect(out).not.toMatch(/<hr/)
     expect(out).toContain('>Glimpse fixture</h1>')
   })
 
-  it('frontmatter-only document renders empty', () => {
-    expect(md.render('---\ntitle: Fixture\n---\n').trim()).toBe('')
+  it('the rendered section survives the sanitize pipeline', () => {
+    const out = sanitizeHtml(md.render('---\ntitle: Fixture\ntags: [a, b]\n---\n\n# H\n'))
+    const box = hostOf(out).querySelector('div.frontmatter')
+    expect(box).toBeTruthy()
+    expect(box.querySelector('pre').textContent).toBe('title: Fixture\ntags: [a, b]')
+  })
+
+  it('escapes the YAML body so it cannot inject markup', () => {
+    const out = stripFrontmatter('---\ntitle: <script>alert(1)</script> & "x"\n---\n')
+    expect(out).toContain('&lt;script&gt;')
+    expect(out).toContain('&amp;')
+    expect(out).toContain('&quot;x&quot;')
+    expect(out).not.toContain('<script>')
+  })
+
+  it('frontmatter-only document renders just the verbatim section', () => {
+    const out = md.render('---\ntitle: Fixture\n---\n')
+    const host = hostOf(out)
+    expect(host.querySelector('.frontmatter pre')?.textContent).toBe('title: Fixture')
+    expect(host.querySelector('h1')).toBeNull()
+  })
+
+  it('a `...` closer ends the block', () => {
+    const out = md.render('---\ntitle: Fixture\n...\n\n# H\n')
+    const host = hostOf(out)
+    expect(host.querySelector('.frontmatter pre')?.textContent).toBe('title: Fixture')
+    expect(out).not.toMatch(/<hr/)
+    expect(out).toContain('>H</h1>')
   })
 
   it('unclosed opening fence is left alone', () => {
     const out = md.render('---\ntitle: Fixture\n\n# H\n')
     expect(out).toContain('title: Fixture')
+    expect(out).not.toContain('class="frontmatter"')
   })
 
   it('a thematic break later in the document is untouched', () => {
@@ -408,18 +443,21 @@ describe('frontmatter stripping', () => {
     expect(out).toMatch(/<hr/)
     expect(out).toContain('intro')
     expect(out).toContain('after')
+    expect(out).not.toContain('class="frontmatter"')
   })
 
-  it('CRLF frontmatter is stripped', () => {
+  it('CRLF frontmatter is rendered', () => {
     const out = md.render('---\r\ntitle: Fixture\r\n---\r\n\r\n# H\r\n')
-    expect(out).not.toContain('title: Fixture')
+    const host = hostOf(out)
+    expect(host.querySelector('.frontmatter pre')?.textContent).toBe('title: Fixture')
     expect(out).not.toMatch(/<hr/)
     expect(out).toContain('>H</h1>')
   })
 
   it('a leading BOM does not hide the frontmatter', () => {
     const out = md.render('\uFEFF---\ntitle: Fixture\n---\n\n# H\n')
-    expect(out).not.toContain('title: Fixture')
+    const host = hostOf(out)
+    expect(host.querySelector('.frontmatter pre')?.textContent).toBe('title: Fixture')
     expect(out).not.toMatch(/<hr/)
     expect(out).toContain('>H</h1>')
   })
@@ -429,13 +467,15 @@ describe('frontmatter stripping', () => {
     const out = md.render('---\n' + body + '\n---\n\n# H\n')
     expect(out).toContain('key0: v')
     expect(out).toMatch(/<hr/)
+    expect(out).not.toContain('class="frontmatter"')
   })
 
   it('keeps data-source-line aligned with the raw file', () => {
     const src = '---\ntitle: Fixture\n---\n\n# H\n'
     const out = md.render(src)
-    // The heading sits on raw line 4 (0-based). Stripping must not shift the
-    // number: review ranges slice the raw on-disk text by data-source-line.
+    // The heading sits on raw line 4 (0-based). The rendered block occupies
+    // line 0 and the closer lines stay blank: review ranges slice the raw
+    // on-disk text by data-source-line, so the number must not shift.
     expect(out).toMatch(/data-source-line="4"/)
     expect(out).toContain('id="h"')
   })
@@ -450,14 +490,34 @@ describe('frontmatter stripping', () => {
     ), { numRuns: 100 })
   })
 
-  it('law: a closed frontmatter block leaves the body verbatim', () => {
+  it('law: a closed frontmatter block renders its body and preserves line positions', () => {
+    const bodyLine = fc.stringMatching(/^[a-z0-9_ .:-]{0,24}$/).map((s) => 'k: ' + s)
     fc.assert(fc.property(
-      fc.string({ minLength: 1, maxLength: 40 }).filter((s) => !s.includes('title: x')),
-      (body) => {
-        const stripped = stripFrontmatter('---\ntitle: x\n---\n' + body)
-        return stripped.endsWith(body) && !stripped.includes('title: x')
+      fc.array(bodyLine, { minLength: 1, maxLength: 8 }),
+      (yamlLines) => {
+        const closer = yamlLines.length + 1
+        const srcLines = ['---', ...yamlLines, '---', '', '# H', '']
+        const outLines = stripFrontmatter(srcLines.join('\n')).split('\n')
+        if (outLines.length !== srcLines.length) return false
+        if (!outLines[0].startsWith('<div class="frontmatter"><pre>')) return false
+        if (!outLines[0].endsWith('</pre></div>')) return false
+        for (let j = 1; j <= closer; j++) if (outLines[j] !== '') return false
+        const host = document.createElement('article')
+        host.innerHTML = outLines[0]
+        if (host.querySelector('pre')?.textContent !== yamlLines.join('\n')) return false
+        return outLines.slice(closer + 1).join('\n') === srcLines.slice(closer + 1).join('\n')
       },
     ), { numRuns: 200 })
+  })
+
+  it('law: isFrontmatterOnly iff there is no content after a recognised block', () => {
+    fc.assert(fc.property(
+      fc.boolean(),
+      (hasBody) => {
+        const src = '---\ntitle: x\n---\n' + (hasBody ? '\n# H\n' : '\n  \n')
+        return isFrontmatterOnly(src) === !hasBody
+      },
+    ), { numRuns: 100 })
   })
 })
 
