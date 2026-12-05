@@ -540,6 +540,112 @@ const incRes = await page.evaluate(() => {
 })
 check('include ordering mid-paragraph renders in source order', incRes.ok, incRes.reason || '')
 
+// Composite virtual-doc pins (Phase 0 red → Phase 1 green): outline highlight
+// across an include boundary, click-to-heading stickiness, DOM order. The
+// parent is a temp file; the child resolves through the static server like
+// include-headings.md does (browser reads includes via fetch).
+const { writeFileSync: compWrite, mkdtempSync: compMkd, rmSync: compRm } = await import('node:fs')
+const { tmpdir: compTmp } = await import('node:os')
+const { join: compJoin } = await import('node:path')
+const compDir = compMkd(compJoin(compTmp(), 'glimpse-comp-'))
+const compParentPath = compJoin(compDir, 'comp-parent.md')
+const compFiller = (tag, n) => Array.from({ length: n }, (_, i) => `${tag} filler line ${i + 1}`).join('\n\n')
+compWrite(compParentPath, [
+  '# Comp top',
+  '',
+  'top body alpha',
+  '',
+  compFiller('top', 10),
+  '',
+  '[!include-composite-child.md]',
+  '',
+  '# Comp tail',
+  '',
+  'tail body omega',
+  '',
+  compFiller('tail', 10),
+  '',
+].join('\n'))
+await page.locator('[data-testid="tab-outline"]').click()
+await page.locator('input[type=file]').setInputFiles(compParentPath)
+await page.waitForSelector('#rendered .include-root', { timeout: 15000 })
+await page.waitForTimeout(1500)
+const compOutlineTexts = () =>
+  page.evaluate(() => [...document.querySelectorAll('.outline-link')].map((e) => (e.textContent || '').trim()))
+const compOutlineVLines = () =>
+  page.evaluate(() => [...document.querySelectorAll('.outline-link')].map((e) => e.getAttribute('data-vline')))
+const compActiveText = () =>
+  page.evaluate(() => document.querySelector('.outline-link.active')?.textContent.trim() || null)
+const compActiveCount = () => page.evaluate(() => document.querySelectorAll('.outline-link.active').length)
+const compScrollTo = (text) =>
+  page.evaluate((t) => {
+    const sc = document.querySelector('.preview-scroll')
+    const el = [...document.querySelectorAll('#rendered h1,#rendered h2,#rendered h3')].find(
+      (e) => (e.textContent || '').trim() === t,
+    )
+    if (!el || !sc) return false
+    sc.scrollTop = el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 12
+    return true
+  }, text)
+const compOrder = await compOutlineTexts()
+const compV = await compOutlineVLines()
+const compVInts = (compV || []).map((x) => (x === null ? null : Number(x)))
+const compVIncreasing =
+  compVInts.every((x) => Number.isInteger(x)) && compVInts.every((x, i, a) => i === 0 || a[i - 1] < x)
+check(
+  'composite: mixed parent+included headings in DOM order with increasing vlines',
+  JSON.stringify(compOrder) === JSON.stringify(['Comp top', 'Child one', 'Child two', 'Comp tail']) && compVIncreasing,
+  `order=${JSON.stringify(compOrder)} vlines=${JSON.stringify(compV)}`,
+)
+await compScrollTo('Child two')
+await page.waitForTimeout(600)
+const compA1 = await compActiveText()
+const compA1Count = await compActiveCount()
+check(
+  'composite: scroll to an included heading highlights it',
+  compA1 === 'Child two' && compA1Count === 1,
+  `active=${JSON.stringify(compA1)} count=${compA1Count}`,
+)
+await compScrollTo('Comp tail')
+await page.waitForTimeout(600)
+const compA2 = await compActiveText()
+check(
+  'composite: scroll past the include highlights the parent tail',
+  compA2 === 'Comp tail',
+  `active=${JSON.stringify(compA2)}`,
+)
+await page.locator('.outline-link').filter({ hasText: /^Child one$/ }).click()
+await page.waitForTimeout(800)
+const compB1 = await compActiveText()
+const compBpos = await page.evaluate(() => {
+  const sc = document.querySelector('.preview-scroll')
+  const el = [...document.querySelectorAll('#rendered h1,#rendered h2,#rendered h3')].find(
+    (e) => (e.textContent || '').trim() === 'Child one',
+  )
+  if (!el || !sc) return null
+  const r = el.getBoundingClientRect()
+  const s = sc.getBoundingClientRect()
+  return { top: Math.round(r.top - s.top), height: Math.round(s.height) }
+})
+check(
+  'composite: click an included heading scrolls there and highlights it',
+  compB1 === 'Child one' && compBpos !== null && compBpos.top >= -4 && compBpos.top < compBpos.height,
+  `active=${JSON.stringify(compB1)} pos=${JSON.stringify(compBpos)}`,
+)
+await page.evaluate(() => {
+  const sc = document.querySelector('.preview-scroll')
+  sc.scrollTop += 1
+  sc.dispatchEvent(new Event('scroll', { bubbles: true }))
+})
+await page.waitForTimeout(400)
+const compB2 = await compActiveText()
+check(
+  'composite: included-heading highlight sticks after a subsequent scroll event',
+  compB2 === 'Child one',
+  `active=${JSON.stringify(compB2)}`,
+)
+try { compRm(compDir, { recursive: true, force: true }) } catch {}
+
 // Diagrams inside transcluded markdown and .mmd files: include content is
 // injected after the first render pass, so it needs its own render pass.
 const includeDiagramPath = fileURLToPath(new URL('../web/public/include-diagrams.md', import.meta.url))
