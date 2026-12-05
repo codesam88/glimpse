@@ -1,4 +1,8 @@
-# Review Step 1 — Source/preview split view
+# Review Step 1 — Source/preview split view (ARCHIVED: split view removed, see .plan/composite-document-model.md §7)
+
+> Archive note: this doc describes the removed CodeMirror split view
+> (`paneLeft`, editor scroll sync, CodeMirror pins). Kept for history;
+> the reader-with-review direction supersedes it.
 
 ## Dependencies (exact pins)
 - @codemirror/state 6.7.6
