@@ -431,31 +431,39 @@ check(
 )
 
 // Tooltip source pin: a single CSS-only tooltip (no native title anywhere in
-// the quickbar — WebKitGTK left stale native-tooltip frames behind), revealed
-// after the hover delay and gone the moment the pointer leaves the control.
+// the quickbar — WebKitGTK left stale native-tooltip frames behind), shown
+// instantly on hover with no animation layer, and gone the moment the
+// pointer leaves the control.
 const tipLoc = page.locator('[data-testid="sidebar-toggle"]')
 const tipText = await tipLoc.getAttribute('data-tip')
 await tipLoc.hover()
-await page.waitForTimeout(700) // > the 400ms reveal delay
+await page.waitForTimeout(100)
 const tipHover = await tipLoc.evaluate((el) => {
   const cs = getComputedStyle(el, '::after')
-  return { content: cs.content, pointerEvents: cs.pointerEvents }
+  return {
+    content: cs.content,
+    pointerEvents: cs.pointerEvents,
+    transitionProperty: cs.transitionProperty,
+    transitionDuration: cs.transitionDuration,
+  }
 })
 await page.mouse.move(2, 2)
-await page.waitForTimeout(300)
+await page.waitForTimeout(100)
 const tipAway = await tipLoc.evaluate((el) => getComputedStyle(el, '::after').content)
 const nativeTitles = await page.locator('[data-testid="quickbar"] [title]').count()
 const svgTitleEls = await page.locator('[data-testid="quickbar"] svg title').count()
+const tipNoTransition =
+  tipHover.transitionProperty === 'none' || tipHover.transitionDuration === '0s'
 check(
-  'tooltip: CSS tip on hover, gone on mouse-away, zero native titles in quickbar',
+  'tooltip: CSS tip on hover, gone on mouse-away, no transition, zero native titles',
   !!tipText && tipHover.content.includes(tipText) && tipHover.pointerEvents === 'none' &&
-    tipAway === 'none' && nativeTitles === 0 && svgTitleEls === 0,
+    tipNoTransition && tipAway === 'none' && nativeTitles === 0 && svgTitleEls === 0,
   JSON.stringify({ tipText, tipHover, tipAway, nativeTitles, svgTitleEls }),
 )
 // Regression pin: the URI host ellipsizes with overflow:hidden, and a tip
-// anchored *inside* that clip is still generated with the right content and
-// opacity — it is simply never painted. Computed style cannot see that, so
-// compare the strip under the path before/after the hover (no other style
+// anchored *inside* that clip is still generated with the right content — it
+// is simply never painted. Computed style cannot see that, so compare the
+// strip under the path before/after the hover (no other style
 // changes in that strip, so any pixel delta is the tip).
 let uriTipPaint = null
 const uriTipBox = await uriBox()
@@ -470,7 +478,7 @@ if (uriTipBox && headerBox) {
   await page.waitForTimeout(300)
   const before = await page.screenshot({ clip: region })
   await uriLoc.hover()
-  await page.waitForTimeout(800) // > the 400ms reveal delay + fade-in
+  await page.waitForTimeout(150) // no reveal delay; give the paint a beat
   const after = await page.screenshot({ clip: region })
   uriTipPaint = { painted: !before.equals(after), bytes: `${before.length}->${after.length}` }
   await page.mouse.move(2, 2)
