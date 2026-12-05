@@ -290,15 +290,17 @@ function includeSplitPlugin(md) {
 function headingIdPlugin(md) {
   md.core.ruler.after('source_line', 'heading_ids', (state) => {
     const slugger = new Slugger()
+    // Explicit pandoc-style `{#id}` ids are used verbatim (case preserved),
+    // deduped case-sensitively. Only auto-generated ids are slugified.
+    const explicitSeen = new Set()
     for (let i = 0; i < state.tokens.length; i++) {
       const token = state.tokens[i]
       if (token.type !== 'heading_open') continue
       const inline = state.tokens[i + 1]
-      let text = (inline && inline.type === 'inline') ? inline.content : ''
+      const text = (inline && inline.type === 'inline') ? inline.content : ''
       const m = text.match(/\s*\{#([^}]+)\}\s*$/)
-      let base = text
       if (m) {
-        base = m[1].trim()
+        const base = m[1].trim()
         const stripped = text.replace(/\s*\{#[^}]+\}\s*$/, '')
         if (inline) {
           inline.content = stripped
@@ -307,10 +309,17 @@ function headingIdPlugin(md) {
             if (last && last.type === 'text') last.content = last.content.replace(/\s*\{#[^}]+\}\s*$/, '')
           }
         }
+        let id = base
+        if (explicitSeen.has(id)) {
+          let n = 1
+          while (explicitSeen.has(id + '-' + n)) n++
+          id = id + '-' + n
+        }
+        explicitSeen.add(id)
+        try { token.attrSet('id', id) } catch (e) {}
       } else {
-        base = slugify(text)
+        try { token.attrSet('id', slugger.slug(slugify(text))) } catch (e) {}
       }
-      try { token.attrSet('id', slugger.slug(base)) } catch (e) {}
     }
   })
 }
