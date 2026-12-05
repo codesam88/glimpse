@@ -1718,6 +1718,47 @@ check(
   JSON.stringify(reenabledSnap),
 )
 
+// Explicit pandoc-style heading ids are verbatim (case-sensitive). A link to
+// `#REQID-ABC` must resolve and scroll to `## Target {#REQID-ABC}`. Routing
+// the explicit id through the GitHub slugger lowercased it, so the link
+// dead-ended with "Heading not found". Self-contained doc load at the end so
+// the earlier fixture-dependent checks keep their fixture.
+{
+  const anchorDir = mkdtempSync(_join(_tmpdir(), 'glimpse-anchor-'))
+  const anchorPath = _join(anchorDir, 'anchor-case.md')
+  const anchorPre = 'top filler line\n\n'.repeat(45)
+  const anchorPost = 'bottom filler line\n\n'.repeat(45)
+  _ws(anchorPath, '# Anchor case\n\n' + anchorPre + '## Target {#REQID-ABC}\n\n[jump](#REQID-ABC)\n\n' + anchorPost)
+  await page.locator('input[type=file]').setInputFiles(anchorPath)
+  await page.waitForSelector('#rendered h2', { timeout: 15000 })
+  await page.waitForTimeout(500)
+  const anchorResolved = await page.evaluate(() => {
+    const el = document.getElementById('REQID-ABC')
+    return { present: !!el, tag: el ? el.tagName : null }
+  })
+  await page.locator('#rendered a[href="#REQID-ABC"]').click()
+  await page.waitForTimeout(1300) // smooth scroll settles
+  const anchorClick = await page.evaluate(() => {
+    const sc = document.querySelector('.preview-scroll')
+    const target = document.getElementById('REQID-ABC')
+    if (!sc || !target) return { scrolled: false, nearTop: false, reason: 'missing sc/target' }
+    const scRect = sc.getBoundingClientRect()
+    const tRect = target.getBoundingClientRect()
+    return {
+      scrolled: sc.scrollTop > 0,
+      nearTop: tRect.top >= scRect.top - 8 && tRect.top <= scRect.top + scRect.height * 0.5,
+    }
+  })
+  const anchorStatus = await statusText()
+  check(
+    'explicit heading id keeps case; anchor link resolves and scrolls',
+    anchorResolved.present && anchorResolved.tag === 'H2' &&
+      anchorClick.scrolled && anchorClick.nearTop &&
+      !/Heading not found/.test(anchorStatus),
+    JSON.stringify({ anchorResolved, anchorClick, status: anchorStatus }),
+  )
+}
+
 const pageErrs = pageErrors.length
 check('zero page errors', pageErrs === 0, pageErrors.slice(0, 3).join(' | '))
 check('zero external requests', external.length === 0, external.slice(0, 3).join(' | '))
