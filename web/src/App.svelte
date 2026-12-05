@@ -7,7 +7,8 @@
   import { PRESETS, PRESET_LABELS, DEFAULT_PRESET, normalizePreset, isLegacyDarkTheme, applyAppearance } from './lib/appearance.js'
   import { transformCriticMarkup, wrapWithMarkers } from './lib/reviewTransforms.js'
   // transclude runtime uses fillIncludes (no text expansion)
-  import { replaceOuterContent, removeOuter, insertReplyInside, parseCommentTree, ownCommentText, findCommentNodeAtOffset, findOuterAt, flattenComments, replaceObsidianAt, removeObsidianAt } from './lib/comments.js'
+  import { replaceOuterContent, removeOuter, insertReplyInside, parseCommentTree, ownCommentText, findCommentNodeAtOffset, findOuterAt, flattenComments, replaceObsidianAt, removeObsidianAt, maskCodeBlocks } from './lib/comments.js'
+  import { includeTraversalError, includeSizeError, includeInnerMarkdown, includeNestedBaseDir } from './lib/includes.js'
   import { getDefaults, findAction, mergeBindings } from './lib/keymap.js'
   import Icon from './lib/Icon.svelte'
   import Menu from './lib/Menu.svelte'
@@ -973,34 +974,30 @@
       header.appendChild(btn)
       container.appendChild(header)
 
-      if (visited.has(resolved)) {
-        container.setAttribute('data-include-error', 'cycle: ' + resolved)
+      const traversalError = includeTraversalError(resolved, visited, depth)
+      if (traversalError) {
+        container.setAttribute('data-include-error', traversalError)
         const msg = document.createElement('div')
-        msg.textContent = 'cycle: ' + resolved
-        container.appendChild(msg)
-      } else if (depth >= 5) {
-        container.setAttribute('data-include-error', 'max depth exceeded: ' + resolved)
-        const msg = document.createElement('div')
-        msg.textContent = 'max depth exceeded: ' + resolved
+        msg.textContent = traversalError
         container.appendChild(msg)
       } else {
         let content = null
         let err = null
         try { content = await readFileForInclude(resolved) } catch (e) { err = e }
+        const sizeError = err ? null : includeSizeError(resolved, content)
         if (err) {
           container.setAttribute('data-include-error', 'could not read: ' + resolved)
           const msg = document.createElement('div')
           msg.textContent = 'could not read: ' + resolved
           container.appendChild(msg)
-        } else if (content.length > 512 * 1024) {
-          container.setAttribute('data-include-error', 'file too large: ' + resolved)
+        } else if (sizeError) {
+          container.setAttribute('data-include-error', sizeError)
           const msg = document.createElement('div')
-          msg.textContent = 'file too large: ' + resolved
+          msg.textContent = sizeError
           container.appendChild(msg)
         } else {
-          const ext = (resolved.split('.').pop() || '').toLowerCase()
-          const innerMd = ext === 'mmd' ? '```mermaid\n' + content + '\n```' : content
-          const nestedBaseDir = resolved.replace(/[^/\\\\]*$/, '') || ''
+          const innerMd = includeInnerMarkdown(resolved, content)
+          const nestedBaseDir = includeNestedBaseDir(resolved)
           const nestedVisited = new Set(visited)
           nestedVisited.add(resolved)
           const innerHtml = md.render(innerMd)
