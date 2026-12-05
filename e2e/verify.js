@@ -24,15 +24,41 @@ const browser = await browsers[browserName].launch({ headless: true })
 const page = await browser.newPage()
 const pageErrors = []
 const external = []
+const pageOrigin = new URL(url).origin
+// Strict origin equality: another loopback port is still egress. The preview
+// port is random per run, so this must derive from the page URL.
+const isSameOrigin = (raw) => {
+  try { return new URL(raw).origin === pageOrigin } catch { return false }
+}
 page.on('pageerror', (e) => pageErrors.push(String(e)))
 page.on('request', (r) => {
-  if (!r.url().startsWith(url) && !r.url().startsWith('http://127.0.0.1')) external.push(r.url())
+  if (!isSameOrigin(r.url())) external.push(r.url())
 })
 await page.goto(url, { waitUntil: 'networkidle' })
 await page.waitForSelector('#rendered', { timeout: 15000 })
 await page.waitForTimeout(2500)
 
-check('page loads with #rendered', true)
+const foreignOrigin = new URL(url)
+foreignOrigin.port = String((Number(foreignOrigin.port || 80) + 1) % 65535 || 1)
+check(
+  'egress guard rejects a different loopback origin',
+  isSameOrigin(url) && !isSameOrigin(foreignOrigin.href),
+  `${url} vs ${foreignOrigin.href}`,
+)
+const initialRender = await page.evaluate(() => {
+  const root = document.querySelector('#rendered')
+  return {
+    present: !!root,
+    visible: !!root && root.getBoundingClientRect().height > 0,
+    textLength: (root?.textContent || '').trim().length,
+    childCount: root?.children.length || 0,
+  }
+})
+check(
+  'page loads with #rendered',
+  initialRender.present && initialRender.visible && initialRender.textLength > 0 && initialRender.childCount > 0,
+  JSON.stringify(initialRender),
+)
 const svgs = await page.locator('#rendered svg').count()
 check('diagrams rendered (svg count > 0)', svgs > 0, `${svgs} svg`)
 const foreignObjects = await page.locator('#rendered foreignObject').count()
@@ -311,8 +337,14 @@ const sBg = await settingsModal.evaluate((el) => getComputedStyle(el).background
 check('settings modal background not transparent', sBg !== 'rgba(0, 0, 0, 0)' && sBg !== 'transparent', sBg)
 const settingsCheckbox = settingsModal.locator('input[type="checkbox"]').first()
 check('settings modal checkbox present', await settingsCheckbox.isVisible().catch(() => false), '')
+const checkboxBefore = await settingsCheckbox.isChecked().catch(() => null)
 await settingsCheckbox.click()
-check('settings modal checkbox clickable', true, '')
+const checkboxAfter = await settingsCheckbox.isChecked().catch(() => null)
+check(
+  'settings modal checkbox clickable',
+  checkboxBefore !== null && checkboxAfter !== null && checkboxAfter === !checkboxBefore,
+  `before=${checkboxBefore} after=${checkboxAfter}`,
+)
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
 
@@ -570,7 +602,8 @@ check('nested: reply card exists', await replyCards.count() > 0, '')
 await page.locator('#rendered').click({ position: { x: 5, y: 5 } })
 await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForSelector('.mode-badge', { timeout: 5000 })
-check('preview highlight mode badge shown', true, '')
+const previewBadgeShown = await page.locator('.mode-badge').isVisible().catch(() => false)
+check('preview highlight mode badge shown', previewBadgeShown, `visible=${previewBadgeShown}`)
 // select "gamma" in preview
 await page.evaluate(() => {
   const root = document.querySelector('#rendered')
@@ -816,6 +849,29 @@ await page.waitForTimeout(1200)
 const acceptSelText = (await page.locator('#rendered').textContent()) || ''
 check('Accept sel applies to the rendered selection', !acceptSelText.includes('gone') && acceptSelText.includes('alpha') && acceptSelText.includes('omega'), acceptSelText.trim())
 
+// ADV-ASSURE-08: duplicate blocks bound the ledgered first-occurrence risk.
+// The doc repeats the exact marked paragraph; selecting the second occurrence
+// must transform only that block, leaving the first one's mark intact.
+const acceptDupPath = _join(reviewDir, 'accept-sel-dup.md')
+const acceptDupDoc = '# Accept dup\n\nalpha {--gone--} omega\n\ndistractor block\n\nalpha {--gone--} omega\n'
+_ws(acceptDupPath, acceptDupDoc)
+await page.locator('input[type=file]').setInputFiles(acceptDupPath)
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForTimeout(800)
+await page.locator('#rendered p').filter({ hasText: 'alpha' }).nth(1).click()
+await page.waitForTimeout(200)
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover [data-testid="action-review.acceptSel"]').click()
+await page.waitForTimeout(1200)
+const acceptDupAfter = (await page.evaluate(() => window.getSourceText())) || ''
+const acceptDupExpected = '# Accept dup\n\nalpha {--gone--} omega\n\ndistractor block\n\nalpha  omega\n'
+check(
+  'Accept sel duplicate blocks: only the selected occurrence is transformed',
+  acceptDupAfter === acceptDupExpected && (acceptDupAfter.match(/\{--gone--\}/g) || []).length === 1,
+  `source=${JSON.stringify(acceptDupAfter)}`,
+)
+
 // ADV-SELECT-03: included content carries the included file's own 0-based
 // line numbers. A parent block whose next element in document order sits
 // inside an .include-root must not borrow that coordinate space when
@@ -1058,10 +1114,26 @@ const { writeFileSync: _cws } = await import('node:fs')
 const { join: _cjoin } = await import('node:path')
 const { tmpdir: _ctmp } = await import('node:os')
 const commentsPath = _cjoin(_ctmp(), 'glimpse-e2e-comments.md')
-_cws(commentsPath, '# Comments test\\n\\nvisible text\\n\\n<!-- html comment -->\\n\\n{>> critic comment <<}\\n\\n%% obsidian comment %%\\n')
+_cws(commentsPath, '# Comments test\n\nvisible text\n\ninline `<!-- hidden comment -->` sample\n\n<!-- html comment -->\n\n{>> critic comment <<}\n\n%% obsidian comment %%\n')
 await page.locator('input[type=file]').setInputFiles(commentsPath)
 await page.waitForSelector('#rendered', { timeout: 15000 })
 await page.waitForTimeout(1200)
+
+// The fixture writer must store physical newlines: the doc has to render as
+// separate blocks, not one heading holding a literal `\n` sequence.
+const commentDocShape = await page.evaluate(() => {
+  const root = document.querySelector('#rendered')
+  return {
+    h1: (root?.querySelector('h1')?.textContent || '').trim(),
+    paragraphs: root?.querySelectorAll('p').length || 0,
+    literalBackslashN: (root?.textContent || '').includes('\\n'),
+  }
+})
+check(
+  'comment kinds fixture is a multi-block document',
+  commentDocShape.h1 === 'Comments test' && commentDocShape.paragraphs >= 2 && !commentDocShape.literalBackslashN,
+  JSON.stringify(commentDocShape),
+)
 
 // defaults: no HTML card, critic chip+card, obsidian span+card
 const htmlCards0 = await page.locator('.comment-card').filter({ hasText: 'html comment' }).count()
