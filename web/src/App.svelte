@@ -340,8 +340,8 @@
     }
     }
 
-    // HTML comments from source (outside fenced code blocks)
-    const masked = String(text).replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, (block) => block.replace(/[^\n]/g, ' '))
+    // HTML comments from source (outside fenced blocks and inline code spans)
+    const masked = maskCodeBlocks(String(text))
     const htmlRegex = /<!--([\s\S]*?)-->/g
     let m
     while (settings.showHtmlComments === true && (m = htmlRegex.exec(masked)) !== null) {
