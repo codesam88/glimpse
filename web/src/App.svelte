@@ -1067,7 +1067,10 @@
   }
   function openDiagramFullscreen(ph) {
     if (!ph) return
-    fullscreenDiagramHtml = ph.innerHTML
+    // Sanitize at the sink: the modal renders with {@html}, and its bytes can
+    // come from the diagram cache or a future writer, not only the sanitized
+    // render path.
+    fullscreenDiagramHtml = sanitizeHtml(ph.innerHTML)
     try { document.body.style.overflow = 'hidden' } catch {}
   }
   function closeDiagramFullscreen() {

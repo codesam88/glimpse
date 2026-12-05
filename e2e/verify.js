@@ -40,6 +40,49 @@ check('no foreignObject in diagrams', foreignObjects === 0, `${foreignObjects}`)
 const sidebar = await page.locator('[data-testid="sidebar"]').count()
 check('sidebar present', sidebar === 1)
 
+// Fullscreen diagram modal: the normal path still renders, and a poisoned
+// write (a cache/future-writer bug) is sanitized at the {@html} sink.
+const fsPlaceholder = page.locator('#rendered .diagram-placeholder').first()
+const fsHasSvg = (await fsPlaceholder.locator('svg').count()) > 0
+await fsPlaceholder.locator('[data-diagram-action="fullscreen"]').click()
+await page.waitForSelector('.diagram-modal-body', { state: 'visible', timeout: 5000 })
+const fsNormal = await page.evaluate(() => {
+  const body = document.querySelector('.diagram-modal-body')
+  return { svg: body?.querySelectorAll('svg').length || 0, textLength: (body?.textContent || '').trim().length }
+})
+check('fullscreen diagram renders the rendered diagram', fsHasSvg && fsNormal.svg > 0, JSON.stringify(fsNormal))
+await page.locator('.diagram-modal-close').click()
+await page.waitForTimeout(200)
+const poisoned = await page.evaluate(() => {
+  const ph = document.querySelector('#rendered .diagram-placeholder')
+  if (!ph) return false
+  const img = document.createElement('img')
+  img.setAttribute('src', 'x')
+  img.setAttribute('onerror', 'window.__diagramSinkProbe = true')
+  const script = document.createElement('script')
+  script.textContent = 'window.__diagramSinkProbe = true'
+  ph.appendChild(img)
+  ph.appendChild(script)
+  return true
+})
+await page.locator('#rendered .diagram-placeholder [data-diagram-action="fullscreen"]').first().click()
+await page.waitForSelector('.diagram-modal-body', { state: 'visible', timeout: 5000 })
+const fsSanitized = await page.evaluate(() => {
+  const body = document.querySelector('.diagram-modal-body')
+  return {
+    onerror: body ? body.querySelectorAll('[onerror]').length : -1,
+    scripts: body ? body.querySelectorAll('script').length : -1,
+    svg: body ? body.querySelectorAll('svg').length : -1,
+  }
+})
+check(
+  'fullscreen diagram sink sanitizes at use',
+  poisoned && fsSanitized.onerror === 0 && fsSanitized.scripts === 0,
+  JSON.stringify(fsSanitized),
+)
+await page.locator('.diagram-modal-close').click()
+await page.waitForTimeout(200)
+
 // Reader contract: the editor pane and CodeMirror are gone for good.
 const readerDom = await page.evaluate(() => ({
   editorPanes: document.querySelectorAll('.editor-pane').length,
