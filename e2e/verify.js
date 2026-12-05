@@ -1537,24 +1537,32 @@ check(
 )
 
 // The bundled fixture opens with YAML frontmatter (`--- title: Fixture ---`).
-// Rendering must strip it: no leading thematic break, no `title: Fixture`
-// heading, body starts at the h1 — while the source keeps the metadata so
+// Rendering shows it as a small verbatim section at the top — never as a
+// markdown heading or thematic break — while the source keeps the metadata so
 // saves never destroy it.
 const fixtureFrontmatter = await page.evaluate(() => {
   const root = document.querySelector('#rendered')
   const first = root?.firstElementChild
+  const pre = first?.querySelector?.('pre')
+  const headingLeak = [...(root?.querySelectorAll('h1,h2,h3,h4,h5,h6') || [])].some((h) =>
+    /title:\s*Fixture/.test(h.textContent || ''),
+  )
   return {
     firstTag: first?.tagName || null,
-    firstHeading: first?.tagName === 'H1' ? (first.textContent || '').trim() : '',
-    yamlLeak: /title:\s*Fixture/.test(root?.textContent || ''),
+    firstClass: first?.className || '',
+    verbatim: (pre?.textContent || '').trim(),
+    headingLeak,
+    heading: (root?.querySelector('h1')?.textContent || '').trim(),
     sourceKeepsFrontmatter: /^---\r?\n/.test((window.getSourceText && window.getSourceText()) || ''),
   }
 })
 check(
-  'Debug > Load fixture strips YAML frontmatter for rendering',
-  fixtureFrontmatter.firstTag === 'H1' &&
-    /Glimpse fixture/.test(fixtureFrontmatter.firstHeading) &&
-    !fixtureFrontmatter.yamlLeak &&
+  'Debug > Load fixture renders YAML frontmatter as a verbatim section',
+  fixtureFrontmatter.firstTag === 'DIV' &&
+    /\bfrontmatter\b/.test(fixtureFrontmatter.firstClass) &&
+    /title:\s*Fixture/.test(fixtureFrontmatter.verbatim) &&
+    !fixtureFrontmatter.headingLeak &&
+    /Glimpse fixture/.test(fixtureFrontmatter.heading) &&
     fixtureFrontmatter.sourceKeepsFrontmatter,
   JSON.stringify(fixtureFrontmatter),
 )

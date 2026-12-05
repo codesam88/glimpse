@@ -33,7 +33,7 @@ compatibility guide.
 | Transclusion | `[!path.md]` or `[path.md]` (single-bracket forms embed) | no | no | yes (Glimpse) | single bracket = embed (`!` optional, Obsidian-style); labeled `[text](path.md)` = link; renders as a block at the anchor, degrades to a link inside headings/tables/inline emphasis |
 | Heading anchors | `{#id}` | no | yes | yes | explicit ids used verbatim and case-sensitive; pandoc subset |
 | Diagrams | fenced mermaid/plantuml/etc. | no | no | yes (Glimpse) | rendered client-side; fence info may carry whitespace attributes or Promark-style `('label','title')` args, ignored for rendering |
-| Frontmatter | `---` YAML | no | yes | stripped (not rendered) | a leading `---` … `---` block closed within the first 50 lines is removed before rendering; the source file keeps it verbatim |
+| Frontmatter | `---` YAML | no | yes | rendered as small verbatim section | a leading `---` … `---` (or `...`) block closed within the first 50 lines renders as a small verbatim section before the body; delimiters are excluded; the source file keeps it verbatim |
 | Obsidian comments | `%% ... %%`, `%%%% ... %%%%` | no | no | read/edit compat only (never created by Glimpse) | muted spans; sidebar visibility toggled by "Show Obsidian %% comments" (default on) |
 | HTML comments | `<!-- ... -->` | yes (stripped) | yes | no (never created by Glimpse) | invisible in viewer; sidebar-only, gated by "Show HTML comments" (default off); read-only (no edit/reply/delete) |
 

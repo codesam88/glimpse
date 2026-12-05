@@ -1,6 +1,6 @@
 <script>
   import { onMount, onDestroy, tick } from 'svelte'
-  import { createMarkdown, shortenLinkLabel, stripFrontmatter } from './lib/markdown.js'
+  import { createMarkdown, shortenLinkLabel, stripFrontmatter, isFrontmatterOnly } from './lib/markdown.js'
   import { sanitizeHtml, renderDiagrams, setDiagramTypeEnabled } from './lib/diagrams.js'
   import { setIncludeEmbedMode, setShowCriticComments, setShowObsidianComments, setShowHtmlComments } from './lib/markdown.js'
   import { dirname, resolvePathAgainst } from './lib/paths.js'
@@ -1005,11 +1005,12 @@
     return resolvePathAgainst(dirname(currentPath), href)
   }
   function validateMarkdownSource(src) {
-    if (!src || !String(src).trim()) return false
-    // Frontmatter-only documents have nothing to read; the render path would
-    // blank the block and show an empty document.
-    if (!stripFrontmatter(String(src)).trim()) return false
-    try { md.parse(String(src), {}) } catch (e) { return false }
+    const text = String(src ?? '')
+    if (!text.trim()) return false
+    // A frontmatter-only document has nothing to read: the rendered section is
+    // metadata, not document content.
+    if (!stripFrontmatter(text).trim() || isFrontmatterOnly(text)) return false
+    try { md.parse(text, {}) } catch (e) { return false }
     return true
   }
   async function openExternal(url) {
@@ -2565,6 +2566,8 @@
   .rendered { line-height: 1.6; color: var(--color-surface-950-50); background: var(--color-surface-50-950); }
   .rendered :global(h1), .rendered :global(h2), .rendered :global(h3) { margin-top: 1.2em; }
   .rendered :global(pre) { background: var(--color-surface-100-900); color: var(--color-surface-950-50); padding: 1rem; overflow: auto; border-radius: 6px; }
+  .rendered :global(.frontmatter) { margin: 0.75rem 0 1rem; background: var(--color-surface-100-900); border: 1px solid var(--color-surface-200-800); border-radius: 6px; font-size: 0.75rem; color: var(--color-surface-950-50); opacity: 0.8; }
+  .rendered :global(.frontmatter pre) { margin: 0; padding: 0.5rem 0.75rem; background: transparent; color: inherit; font-size: inherit; line-height: 1.4; }
   .rendered :global(code) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .rendered :global(.diagram-placeholder) { margin: 1rem 0; min-height: 2rem; }
   .rendered :global(svg) { overflow: visible; }

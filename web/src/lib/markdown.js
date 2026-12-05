@@ -170,23 +170,58 @@ function countNewlines(s) {
 }
 
 // A YAML frontmatter block must sit on line 0 and close within the first 50
-// lines; anything else is ordinary markdown (a thematic break). The block is
-// blanked rather than deleted: markdown-it's data-source-line values stay
-// aligned with the raw on-disk text that review ranges slice.
+// lines; anything else is ordinary markdown (a thematic break). A recognised
+// block renders as one small verbatim section: line 0 becomes the block's
+// markup (a single HTML block line) and the closer lines stay blank. Blanking
+// rather than deleting keeps markdown-it's data-source-line values aligned
+// with the raw on-disk text that review ranges slice.
 const FRONTMATTER_MAX_LINES = 50
+const FRONTMATTER_OPEN = /^(?:\uFEFF)?---[ \t]*\r?$/
+const FRONTMATTER_CLOSE = /^(?:---|\.\.\.)[ \t]*\r?$/
+
+function frontmatterCloseIndex(lines) {
+  if (!FRONTMATTER_OPEN.test(lines[0] || '')) return -1
+  const scanEnd = Math.min(lines.length, FRONTMATTER_MAX_LINES)
+  for (let i = 1; i < scanEnd; i++) {
+    if (FRONTMATTER_CLOSE.test(lines[i])) return i
+  }
+  return -1
+}
+
+function escapeFrontmatter(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    // The block must stay on one physical line so markdown-it sees a single
+    // html_block token and the blanked lines keep data-source-line aligned.
+    .replace(/\n/g, '&#10;')
+}
 
 export function stripFrontmatter(source) {
   const src = String(source ?? '')
   const lines = src.split('\n')
-  if (!/^(?:\uFEFF)?---[ \t]*\r?$/.test(lines[0])) return src
-  const scanEnd = Math.min(lines.length, FRONTMATTER_MAX_LINES)
-  for (let i = 1; i < scanEnd; i++) {
-    if (!/^---[ \t]*\r?$/.test(lines[i])) continue
-    const out = lines.slice()
-    for (let j = 0; j <= i; j++) out[j] = ''
-    return out.join('\n')
-  }
-  return src
+  const close = frontmatterCloseIndex(lines)
+  if (close < 0) return src
+  // Delimiters are structural. Normalise CRLF within the verbatim body.
+  const body = lines
+    .slice(1, close)
+    .map((line) => line.replace(/\r$/, ''))
+    .join('\n')
+  const out = lines.slice()
+  out[0] = '<div class="frontmatter"><pre>' + escapeFrontmatter(body) + '</pre></div>'
+  for (let j = 1; j <= close; j++) out[j] = ''
+  return out.join('\n')
+}
+
+// A recognised block with nothing after it is still "nothing to read":
+// validation rejects it even though stripFrontmatter now emits markup.
+export function isFrontmatterOnly(source) {
+  const lines = String(source ?? '').split('\n')
+  const close = frontmatterCloseIndex(lines)
+  if (close < 0) return false
+  return lines.slice(close + 1).join('\n').trim() === ''
 }
 
 function degradeInclude(md, token) {
