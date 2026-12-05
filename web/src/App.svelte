@@ -2358,10 +2358,14 @@
   /* CSS-only tooltips: the toolbar used native title attributes, whose
      WebKitGTK tooltip windows left stale frames behind when the pointer
      crossed them. data-tip + ::after renders inside the page and vanishes on
-     mouseleave by construction (pointer-events: none, no JS, no new dep). */
+     mouseleave by construction (pointer-events: none, no JS, no new dep).
+     The pseudo-element toggles via display (no opacity transition): an
+     animated layer could outlive the hover and leave a stale grey box on
+     WebKitGTK until the next repaint. */
   .toolbar [data-tip] { position: relative; }
   .toolbar [data-tip]::after {
     content: none;
+    display: none;
     position: absolute;
     top: calc(100% + 6px);
     left: 50%;
@@ -2380,13 +2384,11 @@
     text-overflow: ellipsis;
     pointer-events: none;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-    opacity: 0;
   }
   .toolbar [data-tip]:hover::after,
   .toolbar [data-tip]:focus-visible::after {
     content: attr(data-tip);
-    opacity: 1;
-    transition: opacity 0.12s ease 0.4s;
+    display: block;
   }
   .toolbar-start [data-tip]::after { left: 0; transform: none; }
   .toolbar-end [data-tip]::after { left: auto; right: 0; transform: none; }
