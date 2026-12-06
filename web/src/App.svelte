@@ -2373,9 +2373,6 @@
                     on:click={() => scrollToHeading(item)}
                   >
                     {item.text}
-                    {#if item.path && currentPath && item.path !== currentPath}
-                      <span class="outline-badge" data-testid="outline-badge" title={item.path}>{baseOf(item.path)}</span>
-                    {/if}
                   </button>
                 </li>
               {/each}
@@ -2634,7 +2631,6 @@
   .outline-link { display: block; width: 100%; text-align: left; background: transparent; border: none; color: var(--color-surface-950-50); cursor: pointer; font-size: 0.85rem; padding: 0.2rem 0.3rem; border-radius: 3px; }
   .outline-link:hover { background: rgba(128,128,128,0.15); }
   .outline-link.active { font-weight: 700; color: var(--color-primary-600-400); }
-  .outline-badge { margin-left: 0.35rem; padding: 0 0.25rem; border-radius: 3px; font-size: 0.65rem; font-weight: 400; background: var(--color-surface-200-800); color: var(--color-surface-950-50); opacity: 0.65; vertical-align: middle; }
   .comment-cards { display: flex; flex-direction: column; gap: 0.5rem; }
   .comment-card { text-align: left; width: 100%; cursor: pointer; }
   .comment-card.reply { margin-left: 1rem; }
