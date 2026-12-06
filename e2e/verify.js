@@ -886,17 +886,28 @@ const beforeDiscard = (await page.evaluate(() => window.getSourceText())) || ''
 const dismissers = [
   ['Cancel', async () => page.locator('[data-testid="comment-dialog"] button').filter({ hasText: 'Cancel' }).click()],
   ['Escape', async () => page.keyboard.press('Escape')],
-  ['backdrop', async () => page.locator('.dialog-backdrop').first().dispatchEvent('pointerdown')],
+  // Real user gesture (full click), not a synthetic pointerdown: Zag's
+  // outside-pointer handling keys off the complete press sequence.
+  ['backdrop', async () => { await page.mouse.click(24, 24) }],
 ]
 for (const [label, dismiss] of dismissers) {
   await editedCard.locator('[data-testid="comment-edit"]').click()
   await page.waitForSelector('[data-testid="comment-dialog"]', { state: 'visible', timeout: 5000 })
+  // Zag ignores outside pointerdowns until its open state settles; under CI
+  // load the synthetic pointerdown could land in that window and never
+  // dismiss. Wait for the open state, like a real user would see it.
+  await page.waitForSelector('[data-testid="comment-dialog"][data-state="open"]', { timeout: 5000 }).catch(() => {})
   await page.locator('[data-testid="comment-dialog"] .comment-text-input').fill('discard me')
   await dismiss()
-  await page.waitForTimeout(400)
-  const gone = !(await page.locator('[data-testid="comment-dialog"]').isVisible().catch(() => false))
+  await page.locator('[data-testid="comment-dialog"]').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+  const goneFirst = !(await page.locator('[data-testid="comment-dialog"]').isVisible().catch(() => false))
   const after = (await page.evaluate(() => window.getSourceText())) || ''
-  check(`edit dialog ${label} discards without touching source`, gone && after === beforeDiscard, `gone=${gone}`)
+  check(`edit dialog ${label} discards without touching source`, goneFirst && after === beforeDiscard, `gone=${goneFirst}`)
+  if (!goneFirst) {
+    // A failed dismiss must not cascade: force-close so later steps proceed.
+    await page.keyboard.press('Escape')
+    await page.locator('[data-testid="comment-dialog"]').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+  }
 }
 
 // Context-menu Edit opens the same prefilled dialog.
