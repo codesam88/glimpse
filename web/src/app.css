@@ -41,8 +41,10 @@ body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: var(-
 * { box-sizing: border-box; }
 a { color: var(--color-primary-600-400); }
 
-/* CriticMarkup (markdown-it-critic). Paired preset tokens give every preset
-   a legible light *and* dark treatment with no mode-specific rules. */
+/* CriticMarkup (markdown-it-critic). ins/del ride the paired preset tokens;
+   mark uses a fixed translucent yellow because the warning token is orange
+   in Cerberus/Rose Pine and pink in Terminus, so the highlight would change
+   hue per preset. Text keeps the paired warning-contrast token. */
 .rendered ins {
   background: var(--color-success-100-900);
   color: var(--color-success-contrast-100-900);
@@ -58,10 +60,13 @@ a { color: var(--color-primary-600-400); }
   border-radius: 3px;
 }
 .rendered mark {
-  background: var(--color-warning-100-900);
+  background: rgba(255, 235, 59, 0.55);
   color: var(--color-warning-contrast-100-900);
   padding: 0 0.15em;
   border-radius: 3px;
+}
+[data-mode="dark"] .rendered mark {
+  background: rgba(255, 235, 59, 0.30);
 }
 /* critic markup wrapping replaced elements (images): bg behind an opaque
    img is invisible — give the img visible marker styling instead */

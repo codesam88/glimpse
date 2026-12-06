@@ -2620,7 +2620,7 @@
   :global(.include-header) { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0.5rem; margin-bottom: 0.25rem; background: var(--color-surface-100-900); border-bottom: 1px solid var(--color-surface-200-800); font-size: 0.75rem; color: var(--color-surface-950-50); }
   :global(.include-path) { opacity: 0.8; }
   :global(.include-open) { border: 0; border-radius: var(--radius-base); background: var(--color-surface-200-800); color: var(--color-surface-950-50); cursor: pointer; padding: 0.1rem 0.4rem; font-size: 0.7rem; }
-  :global(.heading-flash) { background: rgba(255, 235, 59, 0.45); transition: background 1.2s ease; }
+  :global(.heading-flash) { background: #ff9800; color: #1f1300; transition: none; }
   .pane { overflow: hidden; min-width: 0; min-height: 0; }
   .preview-pane { height: 100%; min-height: 0; display: flex; flex-direction: row; }
   .preview-scroll { height: 100%; overflow: auto; padding: 0 1rem; position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
