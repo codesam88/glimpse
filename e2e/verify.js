@@ -1771,6 +1771,133 @@ check(
   /CriticMarkup review fixture/.test(reviewFixtureHeading || ''),
   reviewFixtureHeading,
 )
+
+// CriticMarkup highlight tone: <mark> must read yellow across every preset
+// and both modes. The orange warning token is orange in Cerberus/Rose Pine
+// and pink in Terminus, so the highlight is a fixed translucent yellow (with
+// a dark-mode companion) while text keeps the paired contrast token.
+const oklchToRgb = (L, C, hDeg) => {
+  const h = (hDeg * Math.PI) / 180
+  const a = C * Math.cos(h)
+  const b = C * Math.sin(h)
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b
+  const s_ = L - 0.0894841775 * a - 1.291485548 * b
+  const l = l_ ** 3
+  const m = m_ ** 3
+  const s = s_ ** 3
+  const rl = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+  const gl = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+  const bl = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s
+  const toSrgb = (v) => {
+    const x = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055
+    return Math.max(0, Math.min(255, Math.round(x * 255)))
+  }
+  return [toSrgb(rl), toSrgb(gl), toSrgb(bl)]
+}
+const parseColor = (css) => {
+  const str = String(css).trim()
+  const rgb = str.match(/^rgba?\(([^)]+)\)$/i)
+  if (rgb) {
+    const parts = rgb[1].split(/[\s,/]+/).filter(Boolean)
+    return [Number(parts[0]), Number(parts[1]), Number(parts[2]), parts[3] === undefined ? 1 : Number(parts[3])]
+  }
+  const oklch = str.match(/^oklch\(\s*([^\s]+)\s+([^\s]+)\s+([^\s/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i)
+  if (oklch) {
+    const L = oklch[1].endsWith('%') ? parseFloat(oklch[1]) / 100 : parseFloat(oklch[1])
+    const C = oklch[2] === 'none' ? 0 : parseFloat(oklch[2])
+    const H = oklch[3] === 'none' ? 0 : parseFloat(oklch[3])
+    const A = oklch[4] === undefined
+      ? 1
+      : (oklch[4].endsWith('%') ? parseFloat(oklch[4]) / 100 : parseFloat(oklch[4]))
+    return [...oklchToRgb(L, C, H), A]
+  }
+  throw new Error(`unsupported computed color: ${css}`)
+}
+const srgbLum = ([r, g, b]) => {
+  const f = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+}
+const compositeOver = (fg, bg) => [0, 1, 2].map((i) => Math.round(fg[i] * fg[3] + bg[i] * (1 - fg[3])))
+const hueOf = ([r, g, b]) => {
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const d = max - min
+  if (d < 24) return null
+  let h
+  if (max === r) h = 60 * (((g - b) / d) % 6)
+  else if (max === g) h = 60 * ((b - r) / d + 2)
+  else h = 60 * ((r - g) / d + 4)
+  if (h < 0) h += 360
+  return h
+}
+const isYellowBand = (rgb) => {
+  const h = hueOf(rgb)
+  return h !== null && h >= 45 && h <= 75 && rgb[1] >= 0.72 * rgb[0] && rgb[2] <= 0.75 * rgb[1]
+}
+const describeMarks = (rows) => rows
+  .map((r) => `${r.preset}/${r.mode}: ${r.bg} -> rgb(${r.composite.join(',')}) h=${hueOf(r.composite)?.toFixed(1)}`)
+  .join(' | ')
+const markRaw = await page.evaluate(() => {
+  const root = document.documentElement
+  const previous = { preset: root.getAttribute('data-theme'), mode: root.getAttribute('data-mode') }
+  const rows = []
+  for (const preset of ['cerberus', 'rosepine', 'terminus']) {
+    for (const mode of ['light', 'dark']) {
+      root.setAttribute('data-theme', preset)
+      root.setAttribute('data-mode', mode)
+      const mark = document.querySelector('#rendered mark')
+      const style = getComputedStyle(mark)
+      rows.push({
+        preset,
+        mode,
+        bg: style.backgroundColor,
+        color: style.color,
+        backdrop: getComputedStyle(document.querySelector('#rendered')).backgroundColor,
+      })
+    }
+  }
+  if (previous.preset) root.setAttribute('data-theme', previous.preset)
+  else root.removeAttribute('data-theme')
+  if (previous.mode) root.setAttribute('data-mode', previous.mode)
+  else root.removeAttribute('data-mode')
+  return rows
+})
+const markSnapshots = markRaw.map((row) => {
+  const bg = parseColor(row.bg)
+  const composite = compositeOver(bg, parseColor(row.backdrop))
+  const text = parseColor(row.color).slice(0, 3)
+  const l1 = srgbLum(composite)
+  const l2 = srgbLum(text)
+  return {
+    ...row,
+    alpha: bg[3],
+    composite,
+    text,
+    contrast: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05),
+  }
+})
+for (const row of markSnapshots) {
+  console.log(`[highlight] preset=${row.preset} mode=${row.mode} mark=${row.bg} alpha=${row.alpha} composite=rgb(${row.composite.join(',')}) contrast=${row.contrast.toFixed(2)}`)
+}
+const lightMarks = markSnapshots.filter((r) => r.mode === 'light')
+const darkMarks = markSnapshots.filter((r) => r.mode === 'dark')
+check(
+  'CriticMarkup <mark> reads yellow in light mode (all presets)',
+  lightMarks.length === 3 && lightMarks.every((r) => isYellowBand(r.composite)),
+  describeMarks(lightMarks),
+)
+check(
+  'CriticMarkup <mark> reads yellow in dark mode (all presets)',
+  darkMarks.length === 3 && darkMarks.every((r) => isYellowBand(r.composite)),
+  describeMarks(darkMarks),
+)
+check(
+  'CriticMarkup <mark> text stays legible on the yellow (contrast >= 4.5)',
+  markSnapshots.every((r) => r.contrast >= 4.5),
+  markSnapshots.map((r) => `${r.preset}/${r.mode}=${r.contrast.toFixed(2)}`).join(' '),
+)
+
 await page.locator('[data-testid="menu-file"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
 await page.locator('[data-testid="action-debug.loadFixture"]').click()
@@ -2003,7 +2130,33 @@ check(
     return { present: !!el, tag: el ? el.tagName : null }
   })
   await page.locator('#rendered a[href="#REQID-ABC"]').click()
-  await page.waitForTimeout(1300) // smooth scroll settles
+  const flashSnap = await page.evaluate(() => {
+    const el = document.getElementById('REQID-ABC')
+    if (!el) return null
+    const style = getComputedStyle(el)
+    return {
+      hasClass: el.classList.contains('heading-flash'),
+      bg: style.backgroundColor,
+      transitionProperty: style.transitionProperty,
+      transitionDuration: style.transitionDuration,
+    }
+  })
+  await page.waitForTimeout(1300) // smooth scroll settles; flash timeout (1200ms) fires
+  const flashCleared = await page.evaluate(() => !document.getElementById('REQID-ABC')?.classList.contains('heading-flash'))
+  const flashRgb = flashSnap ? parseColor(flashSnap.bg) : null
+  const flashHue = flashRgb ? hueOf(flashRgb) : null
+  const flashNoTransition = !!flashSnap &&
+    (flashSnap.transitionProperty === 'none' ||
+      flashSnap.transitionDuration.split(',').every((part) => parseFloat(part) === 0))
+  check(
+    'anchor flash is a flat orange with no transition blend',
+    !!flashSnap && flashSnap.hasClass && flashHue !== null &&
+      flashHue >= 15 && flashHue <= 45 &&
+      flashRgb[0] > 200 && flashRgb[2] <= 0.35 * flashRgb[1] &&
+      flashNoTransition,
+    JSON.stringify({ ...flashSnap, rgb: flashRgb, hue: flashHue, noTransition: flashNoTransition }),
+  )
+  check('anchor flash still clears after the timeout', flashCleared)
   const anchorClick = await page.evaluate(() => {
     const sc = document.querySelector('.preview-scroll')
     const target = document.getElementById('REQID-ABC')
