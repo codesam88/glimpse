@@ -9,7 +9,7 @@
   // transclude runtime uses fillIncludes (no text expansion)
   import { replaceOuterContent, removeOuter, insertReplyInside, parseCommentTree, ownCommentText, findCommentNodeAtOffset, findOuterAt, flattenComments, replaceObsidianAt, removeObsidianAt, maskCodeBlocks } from './lib/comments.js'
   import { includeTraversalError, includeSizeError, includeInnerMarkdown, includeNestedBaseDir } from './lib/includes.js'
-  import { buildVirtualDoc, resolveAllSourceLines } from './lib/virtualDoc.js'
+  import { buildVirtualDoc, clampVirtualLine, resolveAllSourceLines, resolveSourceLine } from './lib/virtualDoc.js'
   import { getDefaults, findAction, mergeBindings } from './lib/keymap.js'
   import Icon from './lib/Icon.svelte'
   import Menu from './lib/Menu.svelte'
@@ -202,43 +202,35 @@
   function getPreviewTopSourceLine() {
     if (!previewEl) return null
     const rect = previewEl.getBoundingClientRect()
-    // Phase 1: resolve in virtual-line space via the data-virtual-line tags
-    // refreshSidebar stamps (parent elements: identity; included: looked up
-    // through the owning segment). Falls back to the old parent-coordinate
-    // scan when no tags exist yet.
-    const tagged = Array.from(previewEl.querySelectorAll('[data-source-line][data-virtual-line]'))
-    if (tagged.length) {
-      let best = null
-      for (const el of tagged) {
-        const r = el.getBoundingClientRect()
-        if (r.top >= rect.top - 2) { best = el; break }
-      }
-      if (!best) best = tagged[tagged.length - 1]
-      if (!best) return null
-      const vLine = parseInt(best.getAttribute('data-virtual-line'), 10)
-      // Comment consumers stay on the old parent-coordinate path: inside an
-      // include the placeholder's parent line is the stable equivalent.
-      const ir = best.closest('.include-root')
-      const line = ir
-        ? parseInt(ir.getAttribute('data-include-line'), 10)
-        : parseInt(best.getAttribute('data-source-line'), 10)
-      return { el: best, line, vLine }
-    }
-    const els = Array.from(previewEl.querySelectorAll('[data-source-line]')).filter((el) => !el.closest('.include-root'))
+    // Virtual-line space: refreshSidebar stamps every [data-source-line]
+    // element — parent and included alike — with its data-virtual-line
+    // (parent: identity; included: owning-segment lookup). No include-root
+    // filtering: the top of the viewport may be inside an include.
+    const tagged = Array.from(previewEl.querySelectorAll('[data-source-line]'))
+    if (!tagged.length) return null
     let best = null
-    for (const el of els) {
+    for (const el of tagged) {
       const r = el.getBoundingClientRect()
       if (r.top >= rect.top - 2) { best = el; break }
     }
-    if (!best && els.length) best = els[els.length - 1]
-    if (!best) return null
-    return { el: best, line: parseInt(best.getAttribute('data-source-line'), 10), vLine: parseInt(best.getAttribute('data-source-line'), 10) }
+    if (!best) best = tagged[tagged.length - 1]
+    const src = parseInt(best.getAttribute('data-source-line'), 10)
+    const vAttr = best.getAttribute('data-virtual-line')
+    let vLine = vAttr != null ? parseInt(vAttr, 10) : NaN
+    if (isNaN(vLine)) vLine = isNaN(src) ? 0 : src
+    // Legacy parent-coordinate equivalent for not-yet-migrated consumers:
+    // inside an include the placeholder's parent line is the stable proxy.
+    const ir = best.closest('.include-root')
+    const line = ir
+      ? parseInt(ir.getAttribute('data-include-line'), 10)
+      : src
+    return { el: best, line, vLine }
   }
 
   function captureAnchor() {
     if (!previewEl) return null
     const rect = previewEl.getBoundingClientRect()
-    const els = Array.from(previewEl.querySelectorAll('[data-source-line]')).filter((el) => !el.closest('.include-root'))
+    const els = Array.from(previewEl.querySelectorAll('[data-source-line]'))
     let best = null
     for (const el of els) {
       const r = el.getBoundingClientRect()
@@ -246,16 +238,47 @@
     }
     if (!best && els.length) best = els[0]
     if (!best) return null
-    const line = parseInt(best.getAttribute('data-source-line'), 10)
-    if (isNaN(line)) return null
+    const src = parseInt(best.getAttribute('data-source-line'), 10)
+    const vAttr = best.getAttribute('data-virtual-line')
+    let vLine = vAttr != null ? parseInt(vAttr, 10) : NaN
+    if (isNaN(vLine)) {
+      if (isNaN(src)) return null
+      vLine = src
+    }
     const frac = (best.getBoundingClientRect().top - rect.top) / Math.max(1, rect.height)
-    return { line, frac }
+    const ir = best.closest('.include-root')
+    const line = ir ? parseInt(ir.getAttribute('data-include-line'), 10) : src
+    return { vLine, line, frac, rev: virtualDoc ? virtualDoc.revision : null }
   }
 
   function restoreAnchor(a) {
     if (!a || !previewEl) return
-    const els = Array.from(previewEl.querySelectorAll('[data-source-line]')).filter((el) => !el.closest('.include-root'))
-    const el = els.find((e) => parseInt(e.getAttribute('data-source-line'), 10) === a.line)
+    let el = null
+    if (a.vLine != null && !isNaN(a.vLine)) {
+      let v = a.vLine
+      if (virtualDoc && a.rev != null && a.rev !== virtualDoc.revision) {
+        // Stale revision (edits/watch reloads shifted lines): fall back to
+        // the nearest surviving segment rather than dropping the restore.
+        const clamped = clampVirtualLine(virtualDoc, v)
+        if (clamped == null) return
+        v = clamped
+      }
+      const tagged = Array.from(previewEl.querySelectorAll('[data-source-line][data-virtual-line]'))
+      el = tagged.find((e) => parseInt(e.getAttribute('data-virtual-line'), 10) === v) || null
+      if (!el) {
+        // Exact element gone (diagram reflow): nearest surviving at or above.
+        let bestV = -1
+        for (const e of tagged) {
+          const ev = parseInt(e.getAttribute('data-virtual-line'), 10)
+          if (!isNaN(ev) && ev <= v && ev > bestV) { bestV = ev; el = e }
+        }
+        if (!el && tagged.length) el = tagged[0]
+      }
+    } else {
+      // Legacy pre-tag anchors: match the parent line outside includes.
+      const els = Array.from(previewEl.querySelectorAll('[data-source-line]')).filter((el) => !el.closest('.include-root'))
+      el = els.find((e) => parseInt(e.getAttribute('data-source-line'), 10) === a.line) || null
+    }
     if (!el) return
     const previewRect = previewEl.getBoundingClientRect()
     const r = el.getBoundingClientRect()
@@ -276,14 +299,30 @@
   }
 
   // sidebar helpers
-  function findAnchorForLine(line) {
+  // Virtual-line anchor search: the nearest tagged element at or above the
+  // target virtual line, including inside .include-root. Replaces the old
+  // parent-line scan that filtered includes out and drifted near them.
+  function findAnchorForVirtualLine(vLine) {
     if (!previewEl) return null
+    const t = vLine == null || isNaN(vLine) ? 0 : vLine
+    const tagged = Array.from(previewEl.querySelectorAll('[data-source-line][data-virtual-line]'))
+    if (tagged.length) {
+      let best = null
+      let bestV = -1
+      for (const el of tagged) {
+        const ev = parseInt(el.getAttribute('data-virtual-line'), 10)
+        if (isNaN(ev)) continue
+        if (ev <= t && ev > bestV) { bestV = ev; best = el }
+      }
+      if (!best) best = tagged[0]
+      return best
+    }
     const els = Array.from(previewEl.querySelectorAll('[data-source-line]')).filter((el) => !el.closest('.include-root'))
     let best = null
     for (const el of els) {
       const sl = parseInt(el.getAttribute('data-source-line'), 10)
       if (isNaN(sl)) continue
-      if (sl <= line) best = el
+      if (sl <= t) best = el
     }
     if (!best && els.length) best = els[0]
     return best
@@ -303,7 +342,8 @@
     activeHeadingLine = activeH ? activeH.vLine : (outlineItems.length ? outlineItems[0].vLine : null)
     let activeC = null
     for (const c of commentItems) {
-      if (c.line <= topLine + 1) activeC = c
+      const cv = c.vLine != null && !isNaN(c.vLine) ? c.vLine : c.line
+      if (cv <= topVLine + 1) activeC = c
       else break
     }
     if (!activeC && commentItems.length) activeC = commentItems[0]
@@ -371,19 +411,26 @@
       const stripped = ownCommentText(node)
       const _parsed = parseCommentAuthor(stripped.trim())
       const line = (text.slice(0, node.start).match(/\n/g) || []).length
+      // Critic markup is lexed from the parent text, so it stays
+      // parent-pathed; the virtual line joins it to scroll/highlight space.
+      const parentPath = vd ? vd.path : null
+      const cardVLine = vd && parentPath ? resolveSourceLine(vd, parentPath, line) : line
       let el = null
       if (isTop) {
         el = criticChips[chipIdx] || null
         chipIdx++
         if (!el) el = null
       }
-      const anchor = el && el.getClientRects && el.getClientRects().length ? el : findAnchorForLine(line)
+      const anchor = el && el.getClientRects && el.getClientRects().length ? el : findAnchorForVirtualLine(cardVLine)
       const card = {
         id: 'c-' + (idx++),
         kind: 'critic',
         text: _parsed.text,
         author: _parsed.author,
         line,
+        vLine: cardVLine != null ? cardVLine : line,
+        path: parentPath,
+        srcLine: line,
         el,
         anchorEl: anchor,
         replies: [],
@@ -408,9 +455,27 @@
       // skip obsidian comments nested inside a critic comment? keep top-level
       if (el.closest('.critic.comment')) continue
       const block = el.closest('[data-source-line]')
-      const line = block ? parseInt(block.getAttribute('data-source-line'), 10) : NaN
-      const safeLine = isNaN(line) ? 0 : line
-      const anchor = el.getClientRects && el.getClientRects().length ? el : (block || findAnchorForLine(safeLine))
+      const src = block ? parseInt(block.getAttribute('data-source-line'), 10) : NaN
+      const safeLine = isNaN(src) ? 0 : src
+      // Inside .include-root the source line is the *included* file's line:
+      // resolve to (path, srcLine, vLine) via the owning segment. Prefer the
+      // data-virtual-line tag stamped earlier in this same pass (occurrence
+      // counting already joined duplicate includes); fall back to a first-
+      // occurrence segment lookup.
+      const ir = el.closest('.include-root')
+      const ownerPath = ir ? ir.getAttribute('data-include-path') : (vd ? vd.path : null)
+      let obsVLine = null
+      if (block) {
+        const vAttr = block.getAttribute('data-virtual-line')
+        const tagged = vAttr != null ? parseInt(vAttr, 10) : NaN
+        if (!isNaN(tagged)) obsVLine = tagged
+      }
+      if (obsVLine == null && vd && ownerPath) {
+        const hit = resolveSourceLine(vd, ownerPath, safeLine)
+        if (hit != null) obsVLine = hit
+      }
+      if (obsVLine == null) obsVLine = safeLine
+      const anchor = el.getClientRects && el.getClientRects().length ? el : (block || findAnchorForVirtualLine(obsVLine))
       const _parsed = parseCommentAuthor((el.textContent || '').trim())
       topCards.push({
         id: 'c-' + (idx++),
@@ -418,6 +483,9 @@
         text: _parsed.text,
         author: _parsed.author,
         line: safeLine,
+        vLine: obsVLine,
+        path: ownerPath,
+        srcLine: safeLine,
         el,
         anchorEl: anchor,
         replies: [],
@@ -433,7 +501,11 @@
     while (settings.showHtmlComments === true && (m = htmlRegex.exec(masked)) !== null) {
       const line = masked.slice(0, m.index).split('\n').length - 1
       const excerpt = m[1].trim().replace(/\s+/g, ' ')
-      const anchor = findAnchorForLine(line)
+      // HTML comments are lexed from the parent text (parent-pathed); the
+      // anchor search below is virtual, so it may land inside an include.
+      const htmlPath = vd ? vd.path : null
+      const htmlVLine = vd && htmlPath ? (resolveSourceLine(vd, htmlPath, line) ?? line) : line
+      const anchor = findAnchorForVirtualLine(htmlVLine)
       const _parsed2 = parseCommentAuthor(excerpt)
       topCards.push({
         id: 'c-' + (idx++),
@@ -441,13 +513,20 @@
         text: _parsed2.text,
         author: _parsed2.author,
         line,
+        vLine: htmlVLine,
+        path: htmlPath,
+        srcLine: line,
         el: null,
         anchorEl: anchor,
         replies: [],
       })
     }
 
-    topCards.sort((a, b) => a.line - b.line)
+    topCards.sort((a, b) => {
+      const av = a.vLine != null && !isNaN(a.vLine) ? a.vLine : a.line
+      const bv = b.vLine != null && !isNaN(b.vLine) ? b.vLine : b.line
+      return av - bv
+    })
     commentItems = topCards
 
     // flattened pre-order array for pair-index math
@@ -477,7 +556,7 @@
     if (!item || !previewEl) return
     let target = item.el
     if (!target || (target.getClientRects && target.getClientRects().length === 0)) {
-      target = item.anchorEl || findAnchorForLine(item.line)
+      target = item.anchorEl || findAnchorForVirtualLine(item.vLine != null ? item.vLine : item.line)
     }
     if (!target) return
     const previewRect = previewEl.getBoundingClientRect()
@@ -896,7 +975,10 @@
       }
     } else if (pending.blockLine != null) {
       // insert mode has no comment card: scroll the preview to the edited block
-      const anchor = findAnchorForLine(pending.blockLine)
+      const blockVLine = virtualDoc
+        ? (resolveSourceLine(virtualDoc, virtualDoc.path, pending.blockLine) ?? pending.blockLine)
+        : pending.blockLine
+      const anchor = findAnchorForVirtualLine(blockVLine)
       if (anchor && previewEl) {
         const previewRect = previewEl.getBoundingClientRect()
         const r = anchor.getBoundingClientRect()

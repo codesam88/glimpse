@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fc from 'fast-check'
 import {
   buildVirtualDoc,
+  clampVirtualLine,
   isMmdPath,
   parseHeadings,
   resolveAllSourceLines,
@@ -236,6 +237,34 @@ describe('virtualDoc builder laws', () => {
       }),
       { numRuns: 300 },
     )
+  })
+
+  it('anchor clamp law: nearest surviving line is in range, identity when live', () => {
+    fc.assert(
+      fc.property(docArb, fc.integer({ min: -50, max: 100 }), (doc, v) => {
+        const { text, tree } = docToInputs(doc)
+        const vd = buildVirtualDoc(text, tree, 'parent.md')
+        const c = clampVirtualLine(vd, v)
+        if (c == null || !Number.isInteger(c)) return false
+        if (c < 0 || c >= vd.virtualLength) return false
+        if (v >= 0 && v < vd.virtualLength && c !== v) return false
+        if (v < 0 && c !== 0) return false
+        if (v >= vd.virtualLength && c !== vd.virtualLength - 1) return false
+        // The clamped target always resolves: segments cover the live range
+        // contiguously (error markers are zero-length, never holes).
+        return resolveVirtualLine(vd, c) !== null
+      }),
+      { numRuns: 300 },
+    )
+  })
+
+  it('anchor clamp boundary: null on empty docs and non-finite input', () => {
+    expect(clampVirtualLine({ virtualLength: 0 }, 3)).toBe(null)
+    expect(clampVirtualLine(null, 3)).toBe(null)
+    const vd = buildVirtualDoc('# A', [], 'p.md')
+    expect(clampVirtualLine(vd, NaN)).toBe(null)
+    expect(clampVirtualLine(vd, 0)).toBe(0)
+    expect(clampVirtualLine(vd, 999)).toBe(vd.virtualLength - 1)
   })
 
   it('boundary: empty parent with no includes is one empty line', () => {
