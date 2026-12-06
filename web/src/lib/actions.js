@@ -77,20 +77,6 @@ export function getAction(id) {
   }
 }
 
-export function getAllActions() {
-  return ACTION_IDS.map(getAction)
-}
-
-export const actions = new Proxy({}, {
-  get(_t, prop) {
-    if (typeof prop !== 'string') return undefined
-    return getAction(prop)
-  },
-})
-
-/**
- * @param {string} id
- */
 /**
  * @param {string} id
  * @returns {any}
@@ -101,4 +87,4 @@ export function runAction(id) {
   return a.run()
 }
 
-export default { ACTION_IDS, META, setRunners, setRunner, getAction, getAllActions, actions, runAction }
+export default { ACTION_IDS, META, setRunners, setRunner, getAction, runAction }

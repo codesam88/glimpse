@@ -577,3 +577,17 @@ describe('disabled diagram banner', () => {
     expect(ph.querySelector('pre code').textContent).toBe('verbatim source')
   })
 })
+
+// Dead-export hygiene: comment visibility is set through the exported
+// setters and read by the renderer itself; the mirrored getters had no
+// callers and must not come back as a second read path. The HTML-comment
+// setter went with them: its value had no reader (the app gates HTML-comment
+// cards from its own settings), so the store was write-only.
+describe('markdown module surface', () => {
+  it('does not re-export comment-visibility getters or the write-only HTML setter', async () => {
+    const mod = await import('./markdown.js')
+    for (const name of ['getShowCriticComments', 'getShowObsidianComments', 'getShowHtmlComments', 'setShowHtmlComments']) {
+      expect(name in mod).toBe(false)
+    }
+  })
+})

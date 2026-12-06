@@ -2,7 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte'
   import { createMarkdown, shortenLinkLabel, stripFrontmatter, isFrontmatterOnly } from './lib/markdown.js'
   import { sanitizeHtml, renderDiagrams, setDiagramTypeEnabled } from './lib/diagrams.js'
-  import { setIncludeEmbedMode, setShowCriticComments, setShowObsidianComments, setShowHtmlComments } from './lib/markdown.js'
+  import { setIncludeEmbedMode, setShowCriticComments, setShowObsidianComments } from './lib/markdown.js'
   import { dirname, resolvePathAgainst } from './lib/paths.js'
   import { PRESETS, PRESET_LABELS, DEFAULT_PRESET, normalizePreset, isLegacyDarkTheme, applyAppearance } from './lib/appearance.js'
   import { transformCriticMarkup, wrapWithMarkers } from './lib/reviewTransforms.js'
@@ -1721,7 +1721,6 @@
     }
     try { setShowCriticComments(settings.showCriticComments !== false) } catch (e) {}
     try { setShowObsidianComments(settings.showObsidianComments !== false) } catch (e) {}
-    try { setShowHtmlComments(settings.showHtmlComments === true) } catch (e) {}
   }
   function setSidebarTab(tab) {
     sidebarTab = tab

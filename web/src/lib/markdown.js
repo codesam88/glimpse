@@ -122,13 +122,8 @@ export function getIncludeEmbedMode() {
 
 let showCriticComments = true
 let showObsidianComments = true
-let showHtmlComments = false
 export function setShowCriticComments(v) { showCriticComments = !!v }
 export function setShowObsidianComments(v) { showObsidianComments = !!v }
-export function setShowHtmlComments(v) { showHtmlComments = !!v }
-export function getShowCriticComments() { return showCriticComments }
-export function getShowObsidianComments() { return showObsidianComments }
-export function getShowHtmlComments() { return showHtmlComments }
 
 function includePlaceholderPlugin(md) {
   // Single-bracket include forms: [!foo.md] (bang) and [foo.md] (bare) both
