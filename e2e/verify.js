@@ -839,10 +839,15 @@ check('nested: reply card exists', await replyCards.count() > 0, '')
 // Context routing, preview case: clicking the rendered view keeps the mode
 // engaged so the next selection applies it.
 await page.locator('#rendered').click({ position: { x: 5, y: 5 } })
+const cursorRest = await page.locator('.preview-scroll').evaluate((el) => getComputedStyle(el).cursor)
 await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForSelector('.mode-badge', { timeout: 5000 })
 const previewBadgeShown = await page.locator('.mode-badge').isVisible().catch(() => false)
 check('preview highlight mode badge shown', previewBadgeShown, `visible=${previewBadgeShown}`)
+// All review modes work on text selections, so the preview shows the text
+// I-beam (not the crosshair) while one is engaged.
+const cursorReview = await page.locator('.preview-scroll').evaluate((el) => getComputedStyle(el).cursor)
+check('review mode cursor is the text I-beam', cursorReview === 'text', `cursor=${cursorReview} rest=${cursorRest}`)
 // select "gamma" in preview
 await page.evaluate(() => {
   const root = document.querySelector('#rendered')
@@ -874,6 +879,12 @@ await page.locator('[data-testid="sidebar"]').click({ position: { x: 5, y: 5 } }
 await page.waitForTimeout(300)
 const aborted = !(await page.locator('.mode-badge').isVisible().catch(() => false))
 check('highlight mode aborts on outside click', aborted, `aborted=${aborted}`)
+const cursorAfterAbort = await page.locator('.preview-scroll').evaluate((el) => getComputedStyle(el).cursor)
+check(
+  'cursor returns to the default outside review mode',
+  cursorAfterAbort === cursorRest && cursorRest !== 'text',
+  `rest=${cursorRest} afterAbort=${cursorAfterAbort}`,
+)
 
 // Insert via dialog.
 await page.locator('[data-testid="action-review.insert"]').click()
