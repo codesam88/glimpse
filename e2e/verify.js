@@ -1453,6 +1453,168 @@ check(
   `selected=${autolinkSelected} status=${JSON.stringify(autolinkStatus)} source=${JSON.stringify(autolinkSource)}`,
 )
 
+// Review inside transcluded regions: marking, comment creation, accept/reject
+// and undo write the INCLUDED file (session overlay in browser), never the
+// parent. The parent is a temp file; the child resolves through the static
+// server by bare name (browser file inputs expose no directory, so
+// dirname(currentPath) is '' and the fetch hits dist root).
+const incRevParentPath = _join(reviewDir, 'include-review-parent.md')
+const incRevParentDoc = '# Review includes\n\n[!include-review-target.md]\n\ntail paragraph\n'
+_ws(incRevParentPath, incRevParentDoc)
+const incChildPath = () =>
+  page.evaluate(() => document.querySelector('#rendered .include-root')?.getAttribute('data-include-path'))
+const incTextOf = async (childPath) =>
+  page.evaluate((p) => (typeof window.getIncludeText === 'function' ? window.getIncludeText(p) : null), childPath)
+const selectPreviewTextInInclude = (needle) =>
+  page.evaluate((needle) => {
+    const root = document.querySelector('#rendered .include-root')
+    if (!root) return false
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = tw.nextNode())) {
+      const idx = node.textContent.indexOf(needle)
+      if (idx >= 0) {
+        const r = document.createRange()
+        r.setStart(node, idx)
+        r.setEnd(node, idx + needle.length)
+        const s = window.getSelection()
+        s.removeAllRanges()
+        s.addRange(r)
+        return true
+      }
+    }
+    return false
+  }, needle)
+await page.locator('input[type=file]').setInputFiles(incRevParentPath)
+await page.waitForSelector('#rendered .include-root', { timeout: 15000 })
+await page.waitForTimeout(1200)
+const incChild = await incChildPath()
+const incOrig = await incTextOf(incChild)
+
+// (a) highlight a word inside the included paragraph.
+await page.evaluate(() => window.getSelection().removeAllRanges())
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+await page.locator('[data-testid="action-review.highlight"]').click()
+await page.waitForTimeout(200)
+const incSelA = await selectPreviewTextInInclude('beta')
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForTimeout(1500)
+const incAfterA = await incTextOf(incChild)
+const parentAfterA = await page.evaluate(() => window.getSourceText())
+const incMarkA = await page.evaluate(() =>
+  [...document.querySelectorAll('#rendered .include-root mark')].some((el) => (el.textContent || '').includes('beta')),
+)
+check(
+  'include review: highlight writes {==beta==} into the included file',
+  incSelA && typeof incAfterA === 'string' && incAfterA.includes('{==beta==}'),
+  `selected=${incSelA} included=${JSON.stringify(incAfterA)}`,
+)
+check(
+  'include review: parent file is byte-identical after included highlight',
+  parentAfterA === incRevParentDoc,
+  JSON.stringify(parentAfterA),
+)
+check('include review: rendered mark appears inside the include', incMarkA === true, `marked=${incMarkA}`)
+
+// (b) comment on included text via the dialog.
+await page.evaluate(() => window.getSelection().removeAllRanges())
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+await page.locator('[data-testid="action-review.comment"]').click()
+await page.waitForTimeout(200)
+const incSelB = await selectPreviewTextInInclude('delta')
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForSelector('[data-testid="comment-dialog"]', { state: 'visible', timeout: 5000 })
+await page.locator('[data-testid="comment-dialog"] .comment-text-input').fill('included remark')
+await page.locator('[data-testid="comment-dialog-ok"]').click()
+await page.waitForTimeout(1500)
+const incAfterB = await incTextOf(incChild)
+const parentAfterB = (await page.evaluate(() => window.getSourceText())) || ''
+const incCommentLines = (incAfterB || '').split('\n')
+const incCommentLine = incCommentLines.findIndex((l) => l.includes('{>>') && l.includes('included remark'))
+const incDeltaLine = incCommentLines.findIndex((l) => l.includes('delta'))
+check(
+  'include review: dialog comment lands in the included file at the right lines',
+  incSelB && incCommentLine >= 0 && incDeltaLine >= 0 && incCommentLine === incDeltaLine,
+  `selected=${incSelB} included=${JSON.stringify(incAfterB)}`,
+)
+check(
+  'include review: parent file is byte-identical after included comment',
+  parentAfterB === incRevParentDoc,
+  JSON.stringify(parentAfterB),
+)
+
+// (c) Accept sel inside the include removes only that block's mark.
+await page.locator('#rendered .include-root p').filter({ hasText: 'alpha' }).first().click()
+await page.waitForTimeout(200)
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover [data-testid="action-review.acceptSel"]').click()
+await page.waitForTimeout(1500)
+const incAfterC = await incTextOf(incChild)
+const parentAfterC = (await page.evaluate(() => window.getSourceText())) || ''
+check(
+  'include review: Accept sel removes only the included mark',
+  typeof incAfterC === 'string' &&
+    !incAfterC.includes('{==beta==}') &&
+    incAfterC.includes('alpha beta gamma') &&
+    incAfterC.includes('included remark'),
+  `included=${JSON.stringify(incAfterC)}`,
+)
+check(
+  'include review: parent file is byte-identical after included Accept sel',
+  parentAfterC === incRevParentDoc,
+  JSON.stringify(parentAfterC),
+)
+
+// (d) external-change guard: mutating the included source under test aborts
+// the next write with a status naming the file; nothing is overwritten.
+const { readFileSync: incRfs } = await import('node:fs')
+const incDistChild = fileURLToPath(new URL('../web/dist/include-review-target.md', import.meta.url))
+const incDistOrig = incRfs(incDistChild, 'utf8')
+const { writeFileSync: incDistWs } = await import('node:fs')
+incDistWs(incDistChild, incDistOrig.replace('second paragraph delta epsilon', 'second paragraph delta epsilon mutated externally'))
+await page.evaluate(() => window.getSelection().removeAllRanges())
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+await page.locator('[data-testid="action-review.highlight"]').click()
+await page.waitForTimeout(200)
+const incSelD = await selectPreviewTextInInclude('gamma')
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForTimeout(1500)
+const incAfterD = await incTextOf(incChild)
+const incStatusD = await statusText()
+incDistWs(incDistChild, incDistOrig)
+check(
+  'include review: external change aborts the write with a status naming the file',
+  incSelD &&
+    incAfterD === incAfterC &&
+    (incStatusD || '').includes('include-review-target.md'),
+  `selected=${incSelD} status=${JSON.stringify(incStatusD)} included=${JSON.stringify(incAfterD)}`,
+)
+
+// (e) undo restores the included file (the Accept sel from (c) is undone).
+await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true })))
+await page.waitForTimeout(1500)
+const incAfterE = await incTextOf(incChild)
+const parentAfterE = (await page.evaluate(() => window.getSourceText())) || ''
+check(
+  'include review: undo restores the included file',
+  incAfterE === incAfterB,
+  `included=${JSON.stringify(incAfterE)} expected=${JSON.stringify(incAfterB)}`,
+)
+check(
+  'include review: parent file is byte-identical after included undo',
+  parentAfterE === incRevParentDoc,
+  JSON.stringify(parentAfterE),
+)
+check(
+  'include review: included original is untouched throughout',
+  typeof incOrig === 'string' && incOrig.includes('alpha beta gamma') && !incOrig.includes('{'),
+  JSON.stringify(incOrig),
+)
+
 try { rmSync(reviewDir, { recursive: true, force: true }) } catch {}
 
 
