@@ -689,7 +689,7 @@ const { tmpdir: _tmpdir } = await import('node:os')
 const { join: _join } = await import('node:path')
 const reviewDir = mkdtempSync(_join(_tmpdir(), 'glimpse-review-'))
 const reviewPath = _join(reviewDir, 'review-target.md')
-_ws(reviewPath, '# Review target\n\nalpha beta gamma\n\n%% obsidian note %%\n\n<!-- html note -->\n\n{>> outer note {>> inner reply <<} out <<}\n\ndelta epsilon\n\n{>> later comment <<}\n')
+_ws(reviewPath, '# Review target\n\nalpha beta gamma\n\n%% obsidian note %%\n\n<!-- html note -->\n\n{>> outer note {>> inner reply <<} out <<}\n\ndelta epsilon\n\n{>> @alice: later comment <<}\n')
 await page.locator('input[type=file]').setInputFiles(reviewPath)
 await page.waitForSelector('#rendered', { timeout: 15000 })
 await page.waitForTimeout(1000)
@@ -783,9 +783,10 @@ await page.waitForTimeout(200)
 await page.locator('#rendered p').first().click()
 await page.waitForTimeout(400)
 const ed = await page.locator('.comment-card.editing').count()
-check('comment mode opens dialog/editing', ed > 0 || (await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)), '')
+const addDialogOpen = await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)
+check('comment mode opens the shared dialog', addDialogOpen, `inlineEditing=${ed} dialog=${addDialogOpen}`)
 // if dialog
-if (await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)) {
+if (addDialogOpen) {
   const dialog = page.locator('[data-testid="comment-dialog"]')
   // Phase 2: Skeleton Dialog's initial focus is the comment textarea.
   const focusedOnOpen = await page.evaluate(() => document.activeElement?.classList.contains('comment-text-input') || false)
@@ -816,6 +817,117 @@ const helloCard = await page.locator('.comment-card').filter({ hasText: 'hello' 
 check('comment dialog saves "hello"', helloCard > 0, `${helloCard}`)
 const helloActive = await page.locator('.comment-card').filter({ hasText: 'hello' }).evaluateAll((els) => els.some((e) => e.classList.contains('active')))
 check('comment dialog focuses new card', helloActive, '')
+
+// Editing an existing comment uses the same dialog (one component, one
+// source-mapping path). Load a fresh fixture so earlier accept-all writes do
+// not consume the comments, and restore the review target afterwards.
+const editPath = _join(reviewDir, 'comment-edit.md')
+_ws(editPath, '# Edit target\n\n{>> @alice: later comment <<}\n\n{>> outer note {>> inner reply <<} out <<}\n')
+await page.locator('input[type=file]').setInputFiles(editPath)
+await page.waitForTimeout(800)
+await page.locator('[data-testid="tab-comments"]').click().catch(() => {})
+await page.waitForTimeout(300)
+const laterCard = () => page.locator('.comment-card').filter({ hasText: 'later comment' }).first()
+const readEditDialog = async () => {
+  const d = page.locator('[data-testid="comment-dialog"]')
+  return {
+    visible: await d.isVisible().catch(() => false),
+    title: ((await d.locator('.text-lg').first().textContent().catch(() => '')) || '').trim(),
+    author: await d.locator('.comment-author-input').first().inputValue().catch(() => null),
+    text: await d.locator('.comment-text-input').first().inputValue().catch(() => null),
+    focused: await page.evaluate(() => document.activeElement?.classList.contains('comment-text-input') || false),
+  }
+}
+await laterCard().locator('[data-testid="comment-edit"]').click()
+await page.waitForSelector('[data-testid="comment-dialog"]', { state: 'visible', timeout: 5000 })
+const editDialogState = await readEditDialog()
+check(
+  'card Edit opens the comment dialog prefilled (author + text)',
+  editDialogState.visible && editDialogState.title === 'Edit comment' &&
+    editDialogState.author === 'alice' && editDialogState.text === 'later comment',
+  JSON.stringify(editDialogState),
+)
+check('edit dialog focuses the textarea on open', editDialogState.focused, JSON.stringify(editDialogState))
+
+// Tab cycles inside the edit dialog exactly as in add mode.
+const editDialog = page.locator('[data-testid="comment-dialog"]')
+await editDialog.locator('.comment-author-input').focus()
+await page.keyboard.press('Tab')
+const editTabToTextarea = await page.evaluate(() => document.activeElement?.classList.contains('comment-text-input') || false)
+let editTrapped = true
+for (let i = 0; i < 4; i++) {
+  await page.keyboard.press('Tab')
+  const inside = await page.evaluate(() => {
+    const panel = document.querySelector('[data-testid="comment-dialog"]')
+    const el = document.activeElement
+    return !!panel && !!el && panel.contains(el)
+  })
+  if (!inside) editTrapped = false
+}
+check('Tab cycles inside edit dialog (author -> textarea, 4 Tabs stay inside)', editTabToTextarea && editTrapped, `textarea=${editTabToTextarea} trapped=${editTrapped}`)
+
+// OK applies the same source transform in place (author prefix + text).
+await editDialog.locator('.comment-author-input').fill('bob')
+await editDialog.locator('.comment-text-input').fill('edited later')
+await page.locator('[data-testid="comment-dialog-ok"]').click()
+await page.waitForTimeout(600)
+const editSource = (await page.evaluate(() => window.getSourceText())) || ''
+const editedCard = page.locator('.comment-card').filter({ hasText: 'edited later' })
+const editPersistedAuthor = await page.evaluate(() => localStorage.getItem('commentAuthor'))
+check(
+  'edit dialog OK rewrites source in place and keeps one card',
+  editSource.includes('{>>@bob: edited later<<}') && (await editedCard.count()) === 1 &&
+    (await laterCard().count()) === 0 && editPersistedAuthor === 'bob',
+  JSON.stringify({ source: editSource, cards: await editedCard.count(), stored: editPersistedAuthor }),
+)
+
+// Cancel / Escape / backdrop discard without touching the source.
+const beforeDiscard = (await page.evaluate(() => window.getSourceText())) || ''
+const dismissers = [
+  ['Cancel', async () => page.locator('[data-testid="comment-dialog"] button').filter({ hasText: 'Cancel' }).click()],
+  ['Escape', async () => page.keyboard.press('Escape')],
+  ['backdrop', async () => page.locator('.dialog-backdrop').first().dispatchEvent('pointerdown')],
+]
+for (const [label, dismiss] of dismissers) {
+  await editedCard.locator('[data-testid="comment-edit"]').click()
+  await page.waitForSelector('[data-testid="comment-dialog"]', { state: 'visible', timeout: 5000 })
+  await page.locator('[data-testid="comment-dialog"] .comment-text-input').fill('discard me')
+  await dismiss()
+  await page.waitForTimeout(400)
+  const gone = !(await page.locator('[data-testid="comment-dialog"]').isVisible().catch(() => false))
+  const after = (await page.evaluate(() => window.getSourceText())) || ''
+  check(`edit dialog ${label} discards without touching source`, gone && after === beforeDiscard, `gone=${gone}`)
+}
+
+// Context-menu Edit opens the same prefilled dialog.
+await editedCard.click({ button: 'right' })
+await page.waitForTimeout(200)
+await page.locator('.context-menu button').filter({ hasText: 'Edit' }).first().click()
+await page.waitForSelector('[data-testid="comment-dialog"]', { state: 'visible', timeout: 5000 })
+const ctxEditState = await readEditDialog()
+check(
+  'context-menu Edit opens the same prefilled dialog',
+  ctxEditState.visible && ctxEditState.title === 'Edit comment' &&
+    ctxEditState.author === 'bob' && ctxEditState.text === 'edited later',
+  JSON.stringify(ctxEditState),
+)
+await page.keyboard.press('Escape')
+await page.waitForTimeout(300)
+
+// Editing a parent keeps its threaded replies rendered (no inline swap).
+const outerCard = page.locator('.comment-card').filter({ hasText: 'outer note' }).first()
+await outerCard.locator('[data-testid="comment-edit"]').click()
+await page.waitForSelector('[data-testid="comment-dialog"]', { state: 'visible', timeout: 5000 })
+const replyVisibleWhileEditing = await page.locator('.comment-card.reply').filter({ hasText: 'inner reply' }).first().isVisible().catch(() => false)
+check('editing a parent keeps its replies visible', replyVisibleWhileEditing, `visible=${replyVisibleWhileEditing}`)
+await page.keyboard.press('Escape')
+await page.waitForTimeout(300)
+
+// Restore the review target for the menu/marking checks that follow.
+await page.locator('input[type=file]').setInputFiles(reviewPath)
+await page.waitForTimeout(800)
+await page.locator('[data-testid="tab-comments"]').click().catch(() => {})
+await page.waitForTimeout(200)
 
 // toggle check
 await page.locator('[data-testid="action-review.highlight"]').click()
@@ -885,17 +997,17 @@ check(
   `marked=${deltaMarked} badgeGone=${badgeGoneAfterMenu}`,
 )
 
-// Obsidian edit via context menu
+// Obsidian edit via context menu routes through the shared dialog.
 const obsCard = page.locator('.comment-card').filter({ hasText: 'obsidian note' }).first()
 await obsCard.click({ button: 'right' })
 await page.waitForTimeout(200)
 const editBtn = page.locator('.context-menu button').filter({ hasText: 'Edit' }).first()
 if (await editBtn.isVisible().catch(() => false)) {
   await editBtn.click()
-  await page.waitForTimeout(200)
-  const ta = page.locator('.comment-text-input').first()
-  await ta.fill('obsidian edited')
-  await page.locator('[data-testid="comment-save"]').click()
+  await page.waitForSelector('[data-testid="comment-dialog"]', { state: 'visible', timeout: 5000 })
+  const obsDialogText = page.locator('[data-testid="comment-dialog"] .comment-text-input')
+  await obsDialogText.fill('obsidian edited')
+  await page.locator('[data-testid="comment-dialog-ok"]').click()
   await page.waitForTimeout(500)
 }
 const srcAll = await page.locator('body').textContent()

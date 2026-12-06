@@ -51,11 +51,8 @@
   let virtualDoc = null
   let virtualDocKey = ''
   // sidebar comment editing
-  let editingCommentId = null
   let commentDialog = null
   let commentTextareaEl = null
-  let editingCommentText = ''
-  let editingCommentAuthor = ''
   let contextMenu = null
   let activeCommentId = null
   let currentPath = ''
@@ -846,9 +843,20 @@
     return { author: null, text: String(raw || '').trim() }
   }
   function startEditComment(item) {
-    editingCommentId = item.id
-    editingCommentAuthor = item.author || ''
-    editingCommentText = item.text || ''
+    if (item && item.kind === 'html') { showStatus('HTML comments are read-only'); return }
+    if (isIncludedComment(item)) {
+      const el = item.el || item.anchorEl
+      const ir = el && typeof el.closest === 'function' ? el.closest('.include-root') : null
+      includeOpenPath = ir ? (ir.getAttribute('data-include-path') || null) : includeOpenPath
+      showStatus('included from ' + (includeOpenPath || '') + ' — open that file to edit')
+      return
+    }
+    commentDialog = {
+      mode: 'edit',
+      item,
+      author: item.author || '',
+      text: item.text || '',
+    }
   }
   function openContextMenu(e, item) {
     e.preventDefault()
@@ -857,17 +865,17 @@
   function closeContextMenu() {
     contextMenu = null
   }
-  function cancelEditComment() {
-    editingCommentId = null
-    editingCommentText = ''
-    editingCommentAuthor = ''
-  }
   async function confirmCommentDialog() {
     if (!commentDialog) return
     const trimmed = commentDialog.text.trim()
     if (!trimmed) return
     const author = commentDialog.author.trim()
     try { localStorage.setItem('commentAuthor', author) } catch {}
+    if (commentDialog.mode === 'edit') {
+      await applyCommentEdit(commentDialog.item, author, trimmed)
+      commentDialog = null
+      return
+    }
     const pending = commentDialog.pending
     const newText = pending.buildText(author, trimmed)
     const node = findCommentNodeAtOffset(newText, pending.markerOffsetAbs)
@@ -912,7 +920,7 @@
     }
     return Math.max(0, ci - 1)
   }
-  async function saveEditComment(item) {
+  async function applyCommentEdit(item, author, commentText) {
     if (item && item.kind === 'html') { showStatus('HTML comments are read-only'); return }
     if (isIncludedComment(item)) {
       const el = item.el || item.anchorEl
@@ -921,7 +929,7 @@
       showStatus('included from ' + (includeOpenPath || '') + ' — open that file to edit')
       return
     }
-    const newInner = editingCommentAuthor ? ('@' + editingCommentAuthor + ': ' + editingCommentText).trim() : editingCommentText.trim()
+    const newInner = author ? ('@' + author + ': ' + commentText).trim() : commentText.trim()
     if (item.kind === 'obsidian') {
       const newText = replaceObsidianAt(text, item.occurrence ?? 0, newInner)
       if (newText !== text) await applyTransformedText(newText)
@@ -930,7 +938,6 @@
       const newText = replaceOuterContent(text, ci, newInner)
       if (newText !== text) await applyTransformedText(newText)
     }
-    cancelEditComment()
   }
   async function deleteComment(item) {
     if (item && item.kind === 'html') { showStatus('HTML comments are read-only'); return }
@@ -2282,73 +2289,51 @@
             {/if}
             <div class="comment-cards">
               {#each commentItems as c (c.id)}
-                {#if editingCommentId === c.id}
-                  <div class="comment-card editing card preset-filled-surface-100-900 p-2" data-testid="comment-card" data-kind={c.kind} data-line={c.line}>
-                    <input class="comment-author-input input" placeholder="author" bind:value={editingCommentAuthor} />
-                    <textarea class="comment-text-input textarea" bind:value={editingCommentText}></textarea>
-                    <div class="comment-edit-actions">
-                      <button class="btn btn-xs preset-filled-primary-500" on:click={() => saveEditComment(c)} data-testid="comment-save">Save</button>
-                      <button class="btn btn-xs preset-tonal" on:click={cancelEditComment}>Cancel</button>
-                    </div>
-                  </div>
-                {:else}
-                  <div
-                    class={`comment-card card preset-filled-surface-100-900 p-2 ${c.id === activeCommentId ? 'preset-tonal-primary' : ''}`}
-                    class:active={c.id === activeCommentId}
-                    data-testid="comment-card"
-                    data-kind={c.kind}
-                    data-line={c.line}
-                    role="button"
-                    tabindex="0"
-                    on:click={() => scrollToComment(c)}
-                    on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') scrollToComment(c) }}
-                    on:contextmenu|preventDefault={(e) => openContextMenu(e, c)}
-                  >
-                    {#if c.author}<div class="comment-author text-primary-500">@{c.author}</div>{/if}
-                    <div class="comment-excerpt">{c.text || '(empty)'}</div>
-                    <div class="comment-meta">Line {c.line + 1} · {c.kind}</div>
-                    {#if c.kind === 'critic'}
-                      <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-edit" on:click|stopPropagation={() => startEditComment(c)}>Edit</button>
-                      <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-reply" on:click|stopPropagation={() => replyComment(c)}>↩</button>
-                      <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-delete" on:click|stopPropagation={() => deleteComment(c)}>🗑</button>
-                    {/if}
-                  </div>
-                {/if}
+                <div
+                  class={`comment-card card preset-filled-surface-100-900 p-2 ${c.id === activeCommentId ? 'preset-tonal-primary' : ''}`}
+                  class:active={c.id === activeCommentId}
+                  data-testid="comment-card"
+                  data-kind={c.kind}
+                  data-line={c.line}
+                  role="button"
+                  tabindex="0"
+                  on:click={() => scrollToComment(c)}
+                  on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') scrollToComment(c) }}
+                  on:contextmenu|preventDefault={(e) => openContextMenu(e, c)}
+                >
+                  {#if c.author}<div class="comment-author text-primary-500">@{c.author}</div>{/if}
+                  <div class="comment-excerpt">{c.text || '(empty)'}</div>
+                  <div class="comment-meta">Line {c.line + 1} · {c.kind}</div>
+                  {#if c.kind === 'critic'}
+                    <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-edit" on:click|stopPropagation={() => startEditComment(c)}>Edit</button>
+                    <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-reply" on:click|stopPropagation={() => replyComment(c)}>↩</button>
+                    <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-delete" on:click|stopPropagation={() => deleteComment(c)}>🗑</button>
+                  {/if}
+                </div>
               {#if c.replies && c.replies.length}
                 <div class="comment-replies">
                   {#each c.replies as r (r.id)}
-                    {#if editingCommentId === r.id}
-                      <div class="comment-card editing reply card preset-filled-surface-100-900 p-2" data-testid="comment-card" data-kind={r.kind} data-line={r.line}>
-                        <input class="comment-author-input input" placeholder="author" bind:value={editingCommentAuthor} />
-                        <textarea class="comment-text-input textarea" bind:value={editingCommentText}></textarea>
-                        <div class="comment-edit-actions">
-                          <button class="btn btn-xs preset-filled-primary-500" on:click={() => saveEditComment(r)} data-testid="comment-save">Save</button>
-                          <button class="btn btn-xs preset-tonal" on:click={cancelEditComment}>Cancel</button>
-                        </div>
-                      </div>
-                    {:else}
-                      <div
-                        class={`comment-card reply card preset-filled-surface-100-900 p-2 ${r.id === activeCommentId ? 'preset-tonal-primary' : ''}`}
-                        class:active={r.id === activeCommentId}
-                        data-testid="comment-card"
-                        data-kind={r.kind}
-                        data-line={r.line}
-                        role="button"
-                        tabindex="0"
-                        on:click={() => scrollToComment(r)}
-                        on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') scrollToComment(r) }}
-                        on:contextmenu|preventDefault={(e) => openContextMenu(e, r)}
-                      >
-                        {#if r.author}<div class="comment-author text-primary-500">@{r.author}</div>{/if}
-                        <div class="comment-excerpt">{r.text || '(empty)'}</div>
-                        <div class="comment-meta">Line {r.line + 1} · {r.kind}</div>
-                        {#if r.kind === 'critic'}
-                          <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-edit" on:click|stopPropagation={() => startEditComment(r)}>Edit</button>
-                          <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-reply" on:click|stopPropagation={() => replyComment(r)}>↩</button>
-                          <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-delete" on:click|stopPropagation={() => deleteComment(r)}>🗑</button>
-                        {/if}
-                      </div>
-                    {/if}
+                    <div
+                      class={`comment-card reply card preset-filled-surface-100-900 p-2 ${r.id === activeCommentId ? 'preset-tonal-primary' : ''}`}
+                      class:active={r.id === activeCommentId}
+                      data-testid="comment-card"
+                      data-kind={r.kind}
+                      data-line={r.line}
+                      role="button"
+                      tabindex="0"
+                      on:click={() => scrollToComment(r)}
+                      on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') scrollToComment(r) }}
+                      on:contextmenu|preventDefault={(e) => openContextMenu(e, r)}
+                    >
+                      {#if r.author}<div class="comment-author text-primary-500">@{r.author}</div>{/if}
+                      <div class="comment-excerpt">{r.text || '(empty)'}</div>
+                      <div class="comment-meta">Line {r.line + 1} · {r.kind}</div>
+                      {#if r.kind === 'critic'}
+                        <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-edit" on:click|stopPropagation={() => startEditComment(r)}>Edit</button>
+                        <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-reply" on:click|stopPropagation={() => replyComment(r)}>↩</button>
+                        <button class="comment-edit-btn btn btn-xs preset-tonal" data-testid="comment-delete" on:click|stopPropagation={() => deleteComment(r)}>🗑</button>
+                      {/if}
+                    </div>
                   {/each}
                 </div>
               {/if}
@@ -2377,7 +2362,7 @@
         data-testid="comment-dialog"
       >
         <Dialog.Title class="text-lg font-semibold">
-          {commentDialog?.mode === 'add' ? 'Add comment' : commentDialog?.mode === 'insert' ? 'Insert text' : 'Reply to comment'}
+          {commentDialog?.mode === 'add' ? 'Add comment' : commentDialog?.mode === 'insert' ? 'Insert text' : commentDialog?.mode === 'edit' ? 'Edit comment' : 'Reply to comment'}
         </Dialog.Title>
         {#if commentDialog && commentDialog.mode !== 'insert'}
           <input class="comment-author-input input" placeholder="author" bind:value={commentDialog.author} />
@@ -2556,7 +2541,6 @@
   .comment-card.reply { margin-left: 1rem; }
   .comment-excerpt { font-size: 0.85rem; margin-bottom: 0.25rem; word-break: break-word; }
   .comment-author { font-size: 0.75rem; font-weight: 700; margin-bottom: 0.15rem; }
-  .comment-card.editing { display: flex; flex-direction: column; gap: 0.35rem; }
   .comment-text-input { min-height: 3rem; resize: vertical; }
   .comment-edit-actions { display: flex; gap: 0.25rem; }
   .context-menu-backdrop { position: fixed; inset: 0; z-index: 900; }
