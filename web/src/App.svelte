@@ -9,7 +9,8 @@
   // transclude runtime uses fillIncludes (no text expansion)
   import { replaceOuterContent, removeOuter, insertReplyInside, parseCommentTree, ownCommentText, findCommentNodeAtOffset, findOuterAt, flattenComments, replaceObsidianAt, removeObsidianAt, maskCodeBlocks } from './lib/comments.js'
   import { includeTraversalError, includeSizeError, includeInnerMarkdown, includeNestedBaseDir } from './lib/includes.js'
-  import { buildVirtualDoc, clampVirtualLine, resolveAllSourceLines, resolveSourceLine } from './lib/virtualDoc.js'
+  import { buildVirtualDoc, clampVirtualLine, resolveAllSourceLines, resolveSourceLine, isMmdPath } from './lib/virtualDoc.js'
+  import { blockRangeInLines } from './lib/includeEdit.js'
   import { getDefaults, findAction, mergeBindings } from './lib/keymap.js'
   import Icon from './lib/Icon.svelte'
   import Menu from './lib/Menu.svelte'
@@ -31,6 +32,20 @@
   let includeOpenPath = null
   let currentIncludedPaths = []
   let includedUnwatch = []
+  // Session overlay for review writes inside transcluded regions: path →
+  // edited text. fillIncludes reads through this map first, so Tauri writes
+  // (disk + overlay) and browser writes (overlay only — the browser has no
+  // disk write path) share one code path. includeTexts records the last
+  // successfully read text per path (overlay first, same source fillIncludes
+  // renders) for the getIncludeText test surface. includeHashes records the
+  // UNDERLYING source hash at the last sync (fresh read, or our own
+  // write-through in Tauri) — the external-change guard compares its bypass
+  // re-read against this, never against the overlay, so our own session
+  // writes in the browser (where fetch can never see the overlay) do not
+  // false-positive as external changes.
+  let includeOverrides = new Map()
+  let includeTexts = new Map()
+  let includeHashes = new Map()
   let settingsOpen = false
   let settings = { autosave: true, autoReload: true, autosaveInterval: 2000, diagramTypes: { mermaid: true, plantuml: true, dot: true, wavedrom: true, nomnoml: true }, embedLinkedMarkdown: true, showHtmlComments: false, showObsidianComments: true, showCriticComments: true }  // sidebar
   let sidebarOpen = true
@@ -667,6 +682,13 @@
     const prevPath = currentPath
     const finalText = renderOnly ? '```mermaid\n' + source + '\n```' : source
     previewBlockSnapshot = null
+    // A new document root means fresh include reads: drop the session overlay
+    // and its hashes/texts so a previous document's edits never leak in.
+    // (In Tauri the overlay always mirrors disk, so re-reads are identical;
+    // in the browser the overlay is the store, scoped to this document.)
+    includeOverrides = new Map()
+    includeTexts = new Map()
+    includeHashes = new Map()
     currentPath = path
     text = finalText
     lastHash = ''
@@ -876,10 +898,14 @@
       await getCurrentWindow().close()
     } catch (e) { error = String(e) }
   }
-  function pushUndo(prevText, nextText) {
+  function pushUndo(entry) {
     if (undoing) return
-    if (prevText === nextText) return
-    undoStack.push({ prevText, nextText })
+    if (!entry || entry.prevText === entry.nextText) return
+    // Parent entries carry the parent path; include entries carry the
+    // included file's path, so undo of an included edit restores that file
+    // (disk in Tauri, overlay in browser).
+    if (!entry.path) entry.path = currentPath
+    undoStack.push(entry)
     if (undoStack.length > 100) undoStack.shift()
     redoStack = []
   }
@@ -892,7 +918,7 @@
     await loadText(newText)
     dirty = true
     scheduleAutosave()
-    pushUndo(prev, newText)
+    pushUndo({ path: currentPath, prevText: prev, nextText: newText })
     // The transform just re-rendered the preview, so the snapshotted node is
     // detached. A later Accept/reject sel with no live selection must ask for
     // a selection instead of widening the stale block to the end of the file.
@@ -913,8 +939,18 @@
     const entry = undoStack.pop()
     redoStack.push(entry)
     undoing = true
-    await setReviewText(entry.prevText)
-    undoing = false
+    try {
+      const entryPath = entry.path || currentPath
+      if (entryPath === currentPath) {
+        await setReviewText(entry.prevText)
+      } else {
+        await persistIncludeText(entryPath, entry.prevText)
+        noteIncludeSynced(entryPath, entry.prevText)
+        await refreshAfterIncludeEdit()
+      }
+    } finally {
+      undoing = false
+    }
   }
 
   async function redoReview() {
@@ -922,8 +958,18 @@
     const entry = redoStack.pop()
     undoStack.push(entry)
     undoing = true
-    await setReviewText(entry.nextText)
-    undoing = false
+    try {
+      const entryPath = entry.path || currentPath
+      if (entryPath === currentPath) {
+        await setReviewText(entry.nextText)
+      } else {
+        await persistIncludeText(entryPath, entry.nextText)
+        noteIncludeSynced(entryPath, entry.nextText)
+        await refreshAfterIncludeEdit()
+      }
+    } finally {
+      undoing = false
+    }
   }
 
   // Review actions operate on the rendered view only. Accept/reject selection
@@ -940,7 +986,8 @@
     const startBlock = startNode ? startNode.closest('[data-source-line]') : null
     const endBlock = endNode ? endNode.closest('[data-source-line]') : null
     if (!startBlock || startBlock !== endBlock) return null
-    if (startBlock.closest('.include-root')) return null
+    // Blocks inside .include-root resolve to the included file (owning
+    // segment lookup); callers branch on block.closest('.include-root').
     return startBlock
   }
 
@@ -948,7 +995,8 @@
     const block = selectedPreviewBlock() || previewBlockSnapshot
     if (!block) { showStatus('select text in the preview first'); return }
     const res = await applyBlockEdit(block, (chunk) => transformCriticMarkup(chunk, kind))
-    if (!res.ok) showStatus('no CriticMarkup in selection')
+    // Refusals (.mmd/error regions) already showed the open-that-file message.
+    if (!res.ok && !res.refused) showStatus('no CriticMarkup in selection')
   }
 
   function acceptAll() { applyTransformedText(transformCriticMarkup(text, 'accept')) }
@@ -963,7 +1011,7 @@
   }
   function startEditComment(item) {
     if (item && item.kind === 'html') { showStatus('HTML comments are read-only'); return }
-    if (isIncludedComment(item)) {
+    if (isIncludedComment(item) && (!item || item.kind !== 'obsidian')) {
       const el = item.el || item.anchorEl
       const ir = el && typeof el.closest === 'function' ? el.closest('.include-root') : null
       includeOpenPath = ir ? (ir.getAttribute('data-include-path') || null) : includeOpenPath
@@ -996,6 +1044,28 @@
       return
     }
     const pending = commentDialog.pending
+    if (pending.includePath) {
+      // Comment created on transcluded text: the markup lands in the included
+      // file at the dialog's scoped offsets, never in the parent.
+      const live = includeTexts.has(pending.includePath) ? includeTexts.get(pending.includePath) : null
+      if (live == null || !pending.buildIncludeText) {
+        showStatus('included from ' + pending.includePath + ' — open that file to edit')
+        commentDialog = null
+        return
+      }
+      const res = await applyIncludeEdit(pending.includePath, live, pending.buildIncludeText(author, trimmed))
+      reviewMode = null
+      if (res.ok && pending.blockVLine != null) {
+        const anchor = findAnchorForVirtualLine(pending.blockVLine)
+        if (anchor && previewEl) {
+          const previewRect = previewEl.getBoundingClientRect()
+          const r = anchor.getBoundingClientRect()
+          previewEl.scrollTop += r.top - previewRect.top - 8
+        }
+      }
+      commentDialog = null
+      return
+    }
     const newText = pending.buildText(author, trimmed)
     const node = findCommentNodeAtOffset(newText, pending.markerOffsetAbs)
     const flat = flattenComments(parseCommentTree(newText))
@@ -1042,13 +1112,54 @@
     }
     return Math.max(0, ci - 1)
   }
+  // Occurrence of an obsidian chip *within its own include file*: the card's
+  // global occurrence counts rendered chips in DOM order, but
+  // replace/removeObsidianAt count %%…%% spans in one source text, so
+  // included edits re-index among the chips of the same .include-root.
+  function obsidianLocalOccurrence(item) {
+    const el = item && item.el
+    if (!el || typeof el.closest !== 'function') return -1
+    const ir = el.closest('.include-root')
+    if (!ir) return item.occurrence ?? -1
+    const chips = Array.from(document.querySelectorAll('#rendered .obsidian-comment'))
+      .filter((c) => !c.closest('.critic.comment') && c.closest('.include-root') === ir)
+    return chips.indexOf(el)
+  }
+  function includeRefusalFor(item) {
+    const el = item && (item.el || item.anchorEl)
+    const ir = el && typeof el.closest === 'function' ? el.closest('.include-root') : null
+    const incPath = ir ? (ir.getAttribute('data-include-path') || '') : ''
+    return { ir, incPath, refusal: ir ? includeWriteRefusal(ir, incPath) : null }
+  }
   async function applyCommentEdit(item, author, commentText) {
     if (item && item.kind === 'html') { showStatus('HTML comments are read-only'); return }
     if (isIncludedComment(item)) {
-      const el = item.el || item.anchorEl
-      const ir = el && typeof el.closest === 'function' ? el.closest('.include-root') : null
-      includeOpenPath = ir ? (ir.getAttribute('data-include-path') || null) : includeOpenPath
-      showStatus('included from ' + (includeOpenPath || '') + ' — open that file to edit')
+      if (!item || item.kind !== 'obsidian') {
+        const { incPath } = includeRefusalFor(item)
+        includeOpenPath = incPath || null
+        showStatus('included from ' + (incPath || '') + ' — open that file to edit')
+        return
+      }
+      const { ir, incPath, refusal } = includeRefusalFor(item)
+      if (refusal || !ir) {
+        includeOpenPath = incPath || null
+        showStatus(refusal || ('included from ' + (incPath || '') + ' — open that file to edit'))
+        return
+      }
+      const current = includeTexts.has(incPath) ? includeTexts.get(incPath) : null
+      if (current == null) {
+        includeOpenPath = incPath || null
+        showStatus('included from ' + incPath + ' — open that file to edit')
+        return
+      }
+      const localOcc = obsidianLocalOccurrence(item)
+      if (localOcc < 0) {
+        showStatus('included from ' + incPath + ' — open that file to edit')
+        return
+      }
+      const newInner = author ? ('@' + author + ': ' + commentText).trim() : commentText.trim()
+      const newText = replaceObsidianAt(current, localOcc, newInner)
+      if (newText !== current) await applyIncludeEdit(incPath, current, newText)
       return
     }
     const newInner = author ? ('@' + author + ': ' + commentText).trim() : commentText.trim()
@@ -1064,10 +1175,34 @@
   async function deleteComment(item) {
     if (item && item.kind === 'html') { showStatus('HTML comments are read-only'); return }
     if (isIncludedComment(item)) {
-      const el = item.el || item.anchorEl
-      const ir = el && typeof el.closest === 'function' ? el.closest('.include-root') : null
-      includeOpenPath = ir ? (ir.getAttribute('data-include-path') || null) : includeOpenPath
-      showStatus('included from ' + (includeOpenPath || '') + ' — open that file to edit')
+      if (!item || item.kind !== 'obsidian') {
+        const { incPath } = includeRefusalFor(item)
+        includeOpenPath = incPath || null
+        showStatus('included from ' + (incPath || '') + ' — open that file to edit')
+        return
+      }
+      const { ir, incPath, refusal } = includeRefusalFor(item)
+      if (refusal || !ir) {
+        includeOpenPath = incPath || null
+        showStatus(refusal || ('included from ' + (incPath || '') + ' — open that file to edit'))
+        return
+      }
+      const current = includeTexts.has(incPath) ? includeTexts.get(incPath) : null
+      if (current == null) {
+        includeOpenPath = incPath || null
+        showStatus('included from ' + incPath + ' — open that file to edit')
+        return
+      }
+      const localOcc = obsidianLocalOccurrence(item)
+      if (localOcc < 0) {
+        showStatus('included from ' + incPath + ' — open that file to edit')
+        return
+      }
+      const newText = removeObsidianAt(current, localOcc)
+      if (newText !== current) {
+        await applyIncludeEdit(incPath, current, newText)
+        showStatus('comment deleted')
+      }
       return
     }
     let newText = text
@@ -1155,7 +1290,9 @@
   async function readFileForInclude(p) {
     try { return await readPath(p) } catch (e) {
       if (!isTauri()) {
-        const resp = await fetch(p)
+        // no-store: the external-change guard compares this against the hash
+        // recorded at read time, so it must never serve a stale entry.
+        const resp = await fetch(p, { cache: 'no-store' })
         if (!resp.ok) throw new Error('not found')
         const txt = await resp.text()
         if (txt.includes('<div id="app"') && !/# /.test(txt) && !txt.includes('```')) throw new Error('not found')
@@ -1163,6 +1300,57 @@
       }
       throw e
     }
+  }
+
+  // Fresh read that bypasses the session overlay: the conflict guard's
+  // ground truth for "did the file change underneath us".
+  async function readIncludeFresh(p) {
+    try { return await readPath(p) } catch (e) {
+      if (!isTauri()) {
+        const resp = await fetch(p, { cache: 'no-store' })
+        if (!resp.ok) throw new Error('not found')
+        const txt = await resp.text()
+        if (txt.includes('<div id="app"') && !/# /.test(txt) && !txt.includes('```')) throw new Error('not found')
+        return txt
+      }
+      throw e
+    }
+  }
+
+  // Single write path for included files, observable in both shells: Tauri
+  // persists to disk AND updates the overlay; the browser updates the overlay
+  // only (saveFile there is already a no-op for the same reason).
+  async function persistIncludeText(p, content) {
+    if (isTauri()) {
+      const { writeTextFile } = await import('@tauri-apps/plugin-fs')
+      await writeTextFile(p, content)
+    }
+    includeOverrides.set(p, content)
+  }
+
+  // Post-write rebuild for included files. The parent text is byte-identical,
+  // so assigning `html` would hand Svelte the same string and skip the DOM
+  // update — fillIncludes would then see only already-filled placeholders
+  // and never re-read through the overlay. Clear first to force full DOM
+  // turnover, then rebuild exactly like the external-change path
+  // (loadText re-renders parent + re-runs fillIncludes, which re-reads via
+  // the overlay), restoring the vLine anchor captured before the clear.
+  async function refreshAfterIncludeEdit() {
+    const anchor = captureAnchor()
+    html = ''
+    await tick()
+    previewBlockSnapshot = null
+    lastHash = ''
+    await loadText(text)
+    if (anchor) requestAnimationFrame(() => restoreAnchor(anchor))
+  }
+
+  // Our own write just synced the underlying source (write-through): record
+  // its hash so the guard keeps comparing against post-write truth. Browser
+  // only: the overlay is the store and fetch can never see it, so the base
+  // stays at the last fresh read and our own writes never trip the guard.
+  function noteIncludeSynced(p, contentText) {
+    if (isTauri()) includeHashes.set(p, hashText(contentText))
   }
 
   async function fillIncludes(root, depth, visited, baseDir) {
@@ -1213,7 +1401,9 @@
       } else {
         let content = null
         let err = null
-        try { content = await readFileForInclude(resolved) } catch (e) { err = e }
+        // Session overlay first: review writes inside includes land here (and
+        // on disk in Tauri), so the re-render after a write picks them up.
+        try { content = includeOverrides.has(resolved) ? includeOverrides.get(resolved) : await readFileForInclude(resolved) } catch (e) { err = e }
         const sizeError = err ? null : includeSizeError(resolved, content)
         if (err) {
           node.error = 'could not read: ' + resolved
@@ -1238,6 +1428,12 @@
           const nestedIncluded = await fillIncludes(innerDiv, depth + 1, nestedVisited, nestedBaseDir)
           node.srcText = content
           node.children = nestedIncluded.tree
+          // Last-known-good text + underlying hash: the getIncludeText
+          // surface reads includeTexts (overlay first, same source the DOM
+          // renders); the guard reads includeHashes, which tracks the
+          // underlying source only — an overlay hit leaves it untouched.
+          includeTexts.set(resolved, content)
+          if (!includeOverrides.has(resolved)) includeHashes.set(resolved, hashText(content))
           collected.push(resolved, ...nestedIncluded.paths)
           while (innerDiv.firstChild) container.appendChild(innerDiv.firstChild)
         }
@@ -1418,6 +1614,8 @@
   }
 
   async function applyBlockEdit(blockEl, transform) {
+    const includeRoot = blockEl.closest('.include-root')
+    if (includeRoot) return applyIncludeBlockEdit(blockEl, includeRoot, transform)
     const range = blockSourceRange(blockEl)
     // instrumentation removed
     if (!range) return { ok: false, line: null }
@@ -1431,6 +1629,93 @@
     const newText = text.slice(0, startOff) + newChunk + text.slice(endOff)
     await applyTransformedText(newText)
     return { ok: true, line: range.startLine }
+  }
+
+  // Block range against included lines: the same next-block-end logic as
+  // blockSourceRange, but scoped to the [data-source-line] sequence within
+  // one .include-root and bounded by the included file's line count — never
+  // the parent text.
+  function includeBlockSourceRange(blockEl, includeRoot, totalLines) {
+    const startLine = parseInt(blockEl.getAttribute('data-source-line'), 10)
+    const all = Array.from(includeRoot.querySelectorAll('[data-source-line]'))
+    const idx = all.indexOf(blockEl)
+    const srcLines = all.map((el) => parseInt(el.getAttribute('data-source-line'), 10))
+    if (isNaN(startLine) || idx < 0) return null
+    return blockRangeInLines(srcLines, idx, totalLines)
+  }
+
+  // Review writes refused inside transcluded regions: .mmd includes render as
+  // a synthetic fenced block (never corrupt it), and error placeholders
+  // (unreadable / cycle / depth / too-large / ditaa-or-disabled) have no
+  // source lines to map.
+  function includeWriteRefusal(includeRoot, incPath) {
+    if (!includeRoot) return null
+    if (isMmdPath(incPath || '')) return 'included from ' + (incPath || '') + ' — open that file to edit'
+    if (includeRoot.hasAttribute('data-include-error')) {
+      return 'included from ' + (incPath || '') + ' — open that file to edit'
+    }
+    return null
+  }
+
+  // The single write path for included files. Resolves nothing from the DOM:
+  // the caller passes the already-sliced new text. Guards: an overlay-
+  // bypassing fresh re-read vs the underlying hash at the last sync aborts on
+  // external change (names the file, never silently overwrites). Refresh
+  // mirrors the external-change path (DOM turnover + loadText re-renders the
+  // parent and re-runs fillIncludes, which re-reads through the overlay)
+  // with anchor restore by vLine.
+  async function applyIncludeEdit(incPath, prevText, newText) {
+    if (newText === prevText) return { ok: false }
+    let fresh = null
+    try { fresh = await readIncludeFresh(incPath) } catch (e) { fresh = null }
+    const recorded = includeHashes.has(incPath) ? includeHashes.get(incPath) : null
+    if (fresh !== null && recorded !== null && hashText(fresh) !== recorded) {
+      showStatus('included file changed on disk: ' + incPath + ' — reload before editing')
+      return { ok: false }
+    }
+    try {
+      await persistIncludeText(incPath, newText)
+    } catch (e) {
+      showStatus('could not save included file: ' + incPath)
+      return { ok: false }
+    }
+    pushUndo({ path: incPath, prevText, nextText: newText })
+    noteIncludeSynced(incPath, newText)
+    await refreshAfterIncludeEdit()
+    return { ok: true }
+  }
+
+  async function applyIncludeBlockEdit(blockEl, includeRoot, transform) {
+    const incPath = includeRoot.getAttribute('data-include-path') || ''
+    const refusal = includeWriteRefusal(includeRoot, incPath)
+    if (refusal) {
+      includeOpenPath = incPath || null
+      showStatus(refusal)
+      return { ok: false, line: null, refused: true }
+    }
+    let current = includeTexts.has(incPath) ? includeTexts.get(incPath) : null
+    if (current == null) {
+      try {
+        current = await readIncludeFresh(incPath)
+        includeTexts.set(incPath, current)
+        includeHashes.set(incPath, hashText(current))
+      } catch (e) {
+        includeOpenPath = incPath || null
+        showStatus('included from ' + incPath + ' — open that file to edit')
+        return { ok: false, line: null, refused: true }
+      }
+    }
+    const lines = current.split('\n')
+    const range = includeBlockSourceRange(blockEl, includeRoot, lines.length)
+    if (!range) return { ok: false, line: null }
+    const startOff = lineOffset(lines, range.startLine)
+    const endOff = lineOffset(lines, range.endLine)
+    const chunk = current.slice(startOff, endOff)
+    const newChunk = transform(chunk)
+    if (newChunk === null || newChunk === chunk) return { ok: false, line: range.startLine }
+    const newText = current.slice(0, startOff) + newChunk + current.slice(endOff)
+    const res = await applyIncludeEdit(incPath, current, newText)
+    return { ok: res.ok, line: range.startLine }
   }
 
   // The rendered view is not byte-identical to the source: typographer
@@ -1504,6 +1789,61 @@
     }
   }
 
+  // Scope a preview block to its writable text: parent blocks splice the
+  // parent `text`; blocks inside an `.include-root` splice the included
+  // file's text (overlay first, same source fillIncludes reads). Returns null
+  // after showing the refusal status for .mmd/error regions.
+  function resolveScopeChunk(blockEl) {
+    const includeRoot = blockEl ? blockEl.closest('.include-root') : null
+    if (!includeRoot) {
+      const r = blockSourceRange(blockEl)
+      if (!r) return null
+      const linesArr = text.split('\n')
+      const startOff = lineOffset(linesArr, r.startLine)
+      const endOff = lineOffset(linesArr, r.endLine)
+      return {
+        incPath: null,
+        base: text,
+        range: r,
+        startOff,
+        endOff,
+        chunk: text.slice(startOff, endOff),
+        blockLine: r.startLine,
+        blockVLine: null,
+      }
+    }
+    const incPath = includeRoot.getAttribute('data-include-path') || ''
+    const refusal = includeWriteRefusal(includeRoot, incPath)
+    if (refusal) {
+      includeOpenPath = incPath || null
+      showStatus(refusal)
+      return null
+    }
+    const current = includeTexts.has(incPath) ? includeTexts.get(incPath) : null
+    if (current == null) {
+      includeOpenPath = incPath || null
+      showStatus('included from ' + incPath + ' — open that file to edit')
+      return null
+    }
+    const linesArr = current.split('\n')
+    const r = includeBlockSourceRange(blockEl, includeRoot, linesArr.length)
+    if (!r) return null
+    const startOff = lineOffset(linesArr, r.startLine)
+    const endOff = lineOffset(linesArr, r.endLine)
+    const vAttr = blockEl.getAttribute('data-virtual-line')
+    const parsed = vAttr != null ? parseInt(vAttr, 10) : NaN
+    return {
+      incPath,
+      base: current,
+      range: r,
+      startOff,
+      endOff,
+      chunk: current.slice(startOff, endOff),
+      blockLine: r.startLine,
+      blockVLine: isNaN(parsed) ? null : parsed,
+    }
+  }
+
   async function onPreviewMouseUp() {
     previewBlockSnapshot = selectedPreviewBlock()
     if (!reviewMode || !previewEl) return
@@ -1531,10 +1871,11 @@
       showStatus('select within one paragraph')
       return
     }
-    const includeRoot = startBlock ? startBlock.closest('.include-root') : null
-    if (includeRoot) {
-      includeOpenPath = includeRoot.getAttribute('data-include-path') || null
-      showStatus('included from ' + (includeRoot.getAttribute('data-include-path') || '') + ' — open that file to edit')
+    // Transcluded blocks resolve to the included file (owning segment
+    // lookup). .mmd/error regions still refuse — resolveScopeChunk shows the
+    // existing open-that-file message and yields null.
+    const sc = resolveScopeChunk(startBlock)
+    if (!sc) {
       sel.removeAllRanges()
       return
     }
@@ -1559,26 +1900,27 @@
       if (res.ok) reviewMode = null
     } else if (reviewMode === 'note') {
       if (selected.trim()) {
-        // find the raw span within the block chunk
-        const r = blockSourceRange(startBlock)
-        const linesArr = text.split('\n')
-        const startOff = r ? lineOffset(linesArr, r.startLine) : -1
-        const chunk = startOff >= 0 ? text.slice(startOff, (r ? lineOffset(linesArr, r.endLine) : text.length)) : ''
-        const span = locateSelectionInChunk(chunk, selected)
+        // find the raw span within the block chunk (parent or included text)
+        const span = locateSelectionInChunk(sc.chunk, selected)
         if (!span) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
-        const selectedRaw = chunk.slice(span.start, span.end)
-        const blockLine = r ? r.startLine : null
+        const selectedRaw = sc.chunk.slice(span.start, span.end)
+        const startOff = sc.startOff
+        const chunk = sc.chunk
         const lastAuthor = (commentItems.flatMap((c) => [c, ...(c.replies || [])]).map((c) => c.author).filter(Boolean).pop()) || localStorage.getItem('commentAuthor') || ''
+        const buildNoteOn = (base, author, commentText) => {
+          const authorPrefix = author ? '@' + author + ': ' : ''
+          const wrapped = wrapWithMarkers(selectedRaw + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}', 'highlight')
+          return base.slice(0, startOff) + chunk.slice(0, span.start) + wrapped + chunk.slice(span.end) + base.slice(startOff + chunk.length)
+        }
         commentDialog = {
           mode: 'add',
           item: null,
           pending: {
-            blockLine,
-            buildText: (author, commentText) => {
-              const authorPrefix = author ? '@' + author + ': ' : ''
-              const wrapped = wrapWithMarkers(selectedRaw + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}', 'highlight')
-              return text.slice(0, startOff) + chunk.slice(0, span.start) + wrapped + chunk.slice(span.end) + text.slice(startOff + chunk.length)
-            },
+            blockLine: sc.blockLine,
+            blockVLine: sc.blockVLine,
+            includePath: sc.incPath,
+            buildText: sc.incPath ? null : (author, commentText) => buildNoteOn(text, author, commentText),
+            buildIncludeText: sc.incPath ? (author, commentText) => buildNoteOn(includeTexts.get(sc.incPath) ?? sc.base, author, commentText) : null,
             markerOffsetAbs: startOff + span.start + 4 + selectedRaw.length,
           },
           author: lastAuthor,
@@ -1588,16 +1930,9 @@
         const clickNode = range.startContainer.nodeType === 3 ? range.startContainer : range.startContainer.firstChild
         const clickOffset = range.startOffset
         const renderedPrefix = (clickNode && clickNode.textContent) ? clickNode.textContent.slice(0, clickOffset) : ''
-        const r = blockSourceRange(startBlock)
-        const linesArr = text.split('\n')
-        const startOff = r ? lineOffset(linesArr, r.startLine) : -1
-        const endOff = r ? lineOffset(linesArr, r.endLine) : -1
-        if (startOff < 0) {
-          showStatus('cannot place comment here')
-          sel.removeAllRanges()
-          return
-        }
-        const chunk = text.slice(startOff, endOff)
+        const startOff = sc.startOff
+        const endOff = sc.endOff
+        const chunk = sc.chunk
         let pos = -1
         if (renderedPrefix.trim()) {
           pos = chunk.indexOf(renderedPrefix)
@@ -1609,17 +1944,20 @@
           return
         }
         const insertAt = pos === -1 ? chunk.length : pos + renderedPrefix.length
-        const blockLine = r ? r.startLine : null
         const lastAuthor = (commentItems.flatMap((c) => [c, ...(c.replies || [])]).map((c) => c.author).filter(Boolean).pop()) || localStorage.getItem('commentAuthor') || ''
+        const buildClickNoteOn = (base, author, commentText) => {
+          const authorPrefix = author ? '@' + author + ': ' : ''
+          return base.slice(0, startOff) + chunk.slice(0, insertAt) + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}' + chunk.slice(insertAt) + base.slice(endOff)
+        }
         commentDialog = {
           mode: 'add',
           item: null,
           pending: {
-            blockLine,
-            buildText: (author, commentText) => {
-              const authorPrefix = author ? '@' + author + ': ' : ''
-              return text.slice(0, startOff) + chunk.slice(0, insertAt) + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}' + chunk.slice(insertAt) + text.slice(endOff)
-            },
+            blockLine: sc.blockLine,
+            blockVLine: sc.blockVLine,
+            includePath: sc.incPath,
+            buildText: sc.incPath ? null : (author, commentText) => buildClickNoteOn(text, author, commentText),
+            buildIncludeText: sc.incPath ? (author, commentText) => buildClickNoteOn(includeTexts.get(sc.incPath) ?? sc.base, author, commentText) : null,
             markerOffsetAbs: startOff + insertAt + 1,
           },
           author: lastAuthor,
@@ -1629,11 +1967,7 @@
       reviewMode = null
     } else if (reviewMode === 'insert') {
       if (selected.trim()) {
-        const r = blockSourceRange(startBlock)
-        const linesArr = text.split('\n')
-        const startOff = r ? lineOffset(linesArr, r.startLine) : -1
-        const chunk = startOff >= 0 ? text.slice(startOff, (r ? lineOffset(linesArr, r.endLine) : text.length)) : ''
-        const span = locateSelectionInChunk(chunk, selected)
+        const span = locateSelectionInChunk(sc.chunk, selected)
         if (!span) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
         const res = await applyBlockEdit(startBlock, (c) => {
           const inner = locateSelectionInChunk(c, selected)
@@ -1645,12 +1979,9 @@
         const clickNode = range.startContainer.nodeType === 3 ? range.startContainer : range.startContainer.firstChild
         const clickOffset = range.startOffset
         const renderedPrefix = (clickNode && clickNode.textContent) ? clickNode.textContent.slice(0, clickOffset) : ''
-        const r = blockSourceRange(startBlock)
-        const linesArr = text.split('\n')
-        const startOff = r ? lineOffset(linesArr, r.startLine) : -1
-        const endOff = r ? lineOffset(linesArr, r.endLine) : -1
-        if (startOff < 0) { showStatus('cannot place comment here'); sel.removeAllRanges(); return }
-        const chunk = text.slice(startOff, endOff)
+        const startOff = sc.startOff
+        const endOff = sc.endOff
+        const chunk = sc.chunk
         let pos = -1
         if (renderedPrefix.trim()) {
           pos = chunk.indexOf(renderedPrefix)
@@ -1658,13 +1989,16 @@
         }
         if (renderedPrefix.trim() && pos === -1) { showStatus('cannot place comment here'); sel.removeAllRanges(); return }
         const insertAt = pos === -1 ? chunk.length : pos + renderedPrefix.length
-        const blockLine = r ? r.startLine : null
+        const buildInsertOn = (base, commentText) => base.slice(0, startOff) + chunk.slice(0, insertAt) + wrapWithMarkers(commentText, 'addition') + chunk.slice(insertAt) + base.slice(endOff)
         commentDialog = {
           mode: 'insert',
           item: null,
           pending: {
-            blockLine,
-            buildText: (_author, commentText) => text.slice(0, startOff) + chunk.slice(0, insertAt) + wrapWithMarkers(commentText, 'addition') + chunk.slice(insertAt) + text.slice(endOff),
+            blockLine: sc.blockLine,
+            blockVLine: sc.blockVLine,
+            includePath: sc.incPath,
+            buildText: sc.incPath ? null : (_author, commentText) => buildInsertOn(text, commentText),
+            buildIncludeText: sc.incPath ? (_author, commentText) => buildInsertOn(includeTexts.get(sc.incPath) ?? sc.base, commentText) : null,
             markerOffsetAbs: startOff + insertAt + 1,
           },
           author: '',
@@ -1887,6 +2221,10 @@
     // read-only source surface for e2e (the editor pane is gone; there is
     // no DOM holding the source text any more).
     window.getSourceText = () => text
+    // read-only included-text surface for e2e: the last successfully read
+    // text of an included file (overlay first, same source fillIncludes
+    // renders). Null when the file was never read.
+    window.getIncludeText = (path) => (includeTexts.has(path) ? includeTexts.get(path) : null)
 
     const isEditable = (target) => {
       if (!target) return false
