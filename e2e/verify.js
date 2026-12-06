@@ -596,11 +596,23 @@ await page.locator('input[type=file]').setInputFiles(compParentPath)
 await page.waitForSelector('#rendered .include-root', { timeout: 15000 })
 await page.waitForTimeout(1500)
 const compOutlineTexts = () =>
-  page.evaluate(() => [...document.querySelectorAll('.outline-link')].map((e) => (e.textContent || '').trim()))
+  page.evaluate(() =>
+    [...document.querySelectorAll('.outline-link')].map((e) => {
+      const c = e.cloneNode(true)
+      c.querySelectorAll('[data-testid="outline-badge"]').forEach((n) => n.remove())
+      return (c.textContent || '').trim()
+    }),
+  )
 const compOutlineVLines = () =>
   page.evaluate(() => [...document.querySelectorAll('.outline-link')].map((e) => e.getAttribute('data-vline')))
 const compActiveText = () =>
-  page.evaluate(() => document.querySelector('.outline-link.active')?.textContent.trim() || null)
+  page.evaluate(() => {
+    const e = document.querySelector('.outline-link.active')
+    if (!e) return null
+    const c = e.cloneNode(true)
+    c.querySelectorAll('[data-testid="outline-badge"]').forEach((n) => n.remove())
+    return (c.textContent || '').trim()
+  })
 const compActiveCount = () => page.evaluate(() => document.querySelectorAll('.outline-link.active').length)
 const compScrollTo = (text) =>
   page.evaluate((t) => {
@@ -622,6 +634,22 @@ check(
   JSON.stringify(compOrder) === JSON.stringify(['Comp top', 'Child one', 'Child two', 'Comp tail']) && compVIncreasing,
   `order=${JSON.stringify(compOrder)} vlines=${JSON.stringify(compV)}`,
 )
+// Outline file badges: included headings carry a chip with the include's
+// basename; parent-file headings carry none. (Red before the badge template.)
+const compBadges = () =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('.outline-link')].map((e) => {
+      const chip = e.querySelector('[data-testid="outline-badge"]')
+      return chip ? (chip.textContent || '').trim() : null
+    }),
+  )
+const compBadgeList = await compBadges()
+check(
+  'composite: outline badges mark included headings only',
+  JSON.stringify(compBadgeList) ===
+    JSON.stringify([null, 'include-composite-child.md', 'include-composite-child.md', null]),
+  JSON.stringify(compBadgeList),
+)
 await compScrollTo('Child two')
 await page.waitForTimeout(600)
 const compA1 = await compActiveText()
@@ -639,7 +667,7 @@ check(
   compA2 === 'Comp tail',
   `active=${JSON.stringify(compA2)}`,
 )
-await page.locator('.outline-link').filter({ hasText: /^Child one$/ }).click()
+await page.locator('.outline-link').filter({ hasText: /^Child one(\s|$)/ }).click()
 await page.waitForTimeout(800)
 const compB1 = await compActiveText()
 const compBpos = await page.evaluate(() => {
@@ -709,7 +737,13 @@ const anchorScrollTo = (text) =>
     return true
   }, text)
 const anchorActiveHeading = () =>
-  page.evaluate(() => document.querySelector('.outline-link.active')?.textContent.trim() || null)
+  page.evaluate(() => {
+    const e = document.querySelector('.outline-link.active')
+    if (!e) return null
+    const c = e.cloneNode(true)
+    c.querySelectorAll('[data-testid="outline-badge"]').forEach((n) => n.remove())
+    return (c.textContent || '').trim()
+  })
 const anchorActiveCard = () =>
   page.evaluate(() => document.querySelector('.comment-card.active')?.textContent.trim().slice(0, 30) || null)
 // (a) anchor restore with the anchor inside the include: scroll to an
