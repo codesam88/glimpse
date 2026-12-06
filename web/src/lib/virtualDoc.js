@@ -212,6 +212,20 @@ export function buildVirtualDoc(parentText, includeTree, parentPath) {
 }
 
 /**
+ * Nearest surviving virtual line: clamps a possibly-stale anchor (older
+ * revision after edits) into the live range. Segments cover
+ * [0, virtualLength) contiguously — error markers are zero-length, never
+ * holes — so clamping is the total fallback. Null on empty/non-finite input.
+ *
+ * @param {VirtualDoc} doc
+ * @param {number} vLine
+ */
+export function clampVirtualLine(doc, vLine) {
+  if (!doc || !Number.isFinite(vLine) || !(doc.virtualLength > 0)) return null
+  return Math.max(0, Math.min(doc.virtualLength - 1, Math.floor(vLine)))
+}
+
+/**
  * @param {VirtualDoc} doc
  * @param {number} vLine
  */

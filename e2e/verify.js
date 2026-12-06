@@ -654,6 +654,114 @@ check(
 )
 try { compRm(compDir, { recursive: true, force: true }) } catch {}
 
+// Composite Phases 2-3: scroll anchors + comment cards across an include.
+// Parent lives in a tmp dir; the child resolves through the static server
+// like include-composite-child.md does.
+const anchorDir = compMkd(compJoin(compTmp(), 'glimpse-anchor-'))
+const anchorParentPath = compJoin(anchorDir, 'anchor-parent.md')
+const anchorFiller = (tag, n) => Array.from({ length: n }, (_, i) => `${tag} filler line ${i + 1}`).join('\n\n')
+compWrite(anchorParentPath, [
+  '# Anchor top',
+  '',
+  '%% top obsidian note %%',
+  '',
+  anchorFiller('top', 2),
+  '',
+  '[!include-comment-child.md]',
+  '',
+  '# Anchor tail',
+  '%% tail obsidian note %%',
+  '',
+  anchorFiller('tail', 16),
+  '',
+].join('\n'))
+await page.locator('[data-testid="tab-comments"]').click()
+await page.locator('input[type=file]').setInputFiles(anchorParentPath)
+await page.waitForSelector('#rendered .include-root', { timeout: 15000 })
+await page.waitForTimeout(1500)
+const anchorCardCount = await page.locator('.comment-card').count()
+check('anchor/comment: parent+included+tail obsidian cards present', anchorCardCount >= 3, `${anchorCardCount}`)
+const anchorScrollTo = (text) =>
+  page.evaluate((t) => {
+    const sc = document.querySelector('.preview-scroll')
+    const el = [...document.querySelectorAll('#rendered h1,#rendered h2,#rendered h3,#rendered .obsidian-comment')].find(
+      (e) => (e.textContent || '').trim().startsWith(t),
+    )
+    if (!el || !sc) return false
+    sc.scrollTop = el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 12
+    return true
+  }, text)
+const anchorActiveHeading = () =>
+  page.evaluate(() => document.querySelector('.outline-link.active')?.textContent.trim() || null)
+const anchorActiveCard = () =>
+  page.evaluate(() => document.querySelector('.comment-card.active')?.textContent.trim().slice(0, 30) || null)
+// (a) anchor restore with the anchor inside the include: scroll to an
+// included heading, zoom (capture/restore anchor across a reflow), the
+// included heading must stay on top.
+await anchorScrollTo('Child two')
+await page.waitForTimeout(600)
+await page.locator('[data-testid="zoom-in"]').click()
+await page.waitForTimeout(900)
+const anchorHeld = await anchorActiveHeading()
+const anchorChipPos = await page.evaluate(() => {
+  const sc = document.querySelector('.preview-scroll')
+  const el = [...document.querySelectorAll('#rendered h1,#rendered h2,#rendered h3')].find(
+    (e) => (e.textContent || '').trim() === 'Child two',
+  )
+  if (!el || !sc) return null
+  const r = el.getBoundingClientRect()
+  const s = sc.getBoundingClientRect()
+  return Math.round(r.top - s.top)
+})
+check(
+  'anchor: included heading stays on top across zoom reflow',
+  anchorHeld === 'Child two' && anchorChipPos !== null && anchorChipPos >= -8 && anchorChipPos < 400,
+  `active=${JSON.stringify(anchorHeld)} top=${anchorChipPos}`,
+)
+await page.locator('[data-testid="zoom-out"]').click()
+await page.waitForTimeout(600)
+// (b) comment highlight tracks scroll across the include boundary.
+await anchorScrollTo('top obsidian note')
+await page.waitForTimeout(600)
+const anchorTopCard = await anchorActiveCard()
+await anchorScrollTo('included obsidian note')
+await page.waitForTimeout(600)
+const anchorMidCard = await anchorActiveCard()
+await anchorScrollTo('tail obsidian note')
+await page.waitForTimeout(600)
+const anchorTailCard = await anchorActiveCard()
+check(
+  'comment highlight tracks scroll across the include boundary',
+  (anchorTopCard || '').includes('top obsidian note') &&
+    (anchorMidCard || '').includes('included obsidian note') &&
+    (anchorTailCard || '').includes('tail obsidian note'),
+  `top=${JSON.stringify(anchorTopCard)} mid=${JSON.stringify(anchorMidCard)} tail=${JSON.stringify(anchorTailCard)}`,
+)
+// (c) clicking the included comment card scrolls to its chip and the
+// highlight sticks after the ensuing scroll event.
+await page.locator('.comment-card').filter({ hasText: 'included obsidian note' }).first().click()
+await page.waitForTimeout(800)
+const anchorClickPos = await page.evaluate(() => {
+  const sc = document.querySelector('.preview-scroll')
+  const el = [...document.querySelectorAll('#rendered .obsidian-comment')].find((e) =>
+    (e.textContent || '').includes('included obsidian note'),
+  )
+  if (!el || !sc) return null
+  const r = el.getBoundingClientRect()
+  const s = sc.getBoundingClientRect()
+  return { top: Math.round(r.top - s.top), bottom: Math.round(r.bottom - s.top), height: Math.round(s.height) }
+})
+const anchorClickCard = await anchorActiveCard()
+check(
+  'clicking an included comment scrolls to its chip and sticks',
+  anchorClickPos !== null &&
+    anchorClickPos.top >= -4 &&
+    anchorClickPos.top < anchorClickPos.height &&
+    (anchorClickCard || '').includes('included obsidian note'),
+  `pos=${JSON.stringify(anchorClickPos)} active=${JSON.stringify(anchorClickCard)}`,
+)
+try { compRm(anchorDir, { recursive: true, force: true }) } catch {}
+
 // Diagrams inside transcluded markdown and .mmd files: include content is
 // injected after the first render pass, so it needs its own render pass.
 const includeDiagramPath = fileURLToPath(new URL('../web/public/include-diagrams.md', import.meta.url))
