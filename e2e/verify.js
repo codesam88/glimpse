@@ -1170,8 +1170,10 @@ if (await editBtn.isVisible().catch(() => false)) {
 const srcAll = await page.locator('body').textContent()
 check('obsidian edit updates source', (srcAll || '').includes('obsidian edited'), '')
 
-// Insert by selection: fresh doc, focus the preview, select a word,
-// no dialog, ++word++ appears in the source/preview.
+// Insert by selection is a substitution: the selection is struck through
+// ({--beta--}) immediately (the same path Delete mode uses), then the insert
+// dialog asks for the replacement and OK appends the addition right after the
+// strikethrough ({--beta--}{++gamma++}).
 const insertSelPath = _join(reviewDir, 'insert-sel.md')
 _ws(insertSelPath, '# Insert sel\n\nalpha beta gamma\n')
 await page.locator('input[type=file]').setInputFiles(insertSelPath)
@@ -1199,11 +1201,39 @@ await page.evaluate(() => {
 })
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
 await page.waitForTimeout(1200)
-const insertSelNoDialog = !(await page.locator('.dialog-backdrop').first().isVisible().catch(() => false))
+const insertSelDialog = await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)
+const insertSelStruck = (await page.evaluate(() => window.getSourceText())) || ''
+check(
+  'insert mode by selection strikes the selection and opens the replacement dialog',
+  insertSelDialog && insertSelStruck.includes('{--beta--}') && !insertSelStruck.includes('{++beta++}'),
+  `dialog=${insertSelDialog} source=${JSON.stringify(insertSelStruck)}`,
+)
+// Interact only when the dialog opened: on the old behavior nothing opens,
+// and the source assertions below must still report their own failure (and
+// let the cancel pin run) instead of dying on a missing textarea.
+if (insertSelDialog) {
+  await page.locator('.comment-text-input').first().fill('gamma')
+  await page.locator('[data-testid="comment-dialog-ok"]').click()
+  await page.waitForTimeout(1200)
+}
 const insertSelSource = (await page.evaluate(() => window.getSourceText())) || ''
-check('insert mode by selection writes braced source {++beta++}', insertSelNoDialog && insertSelSource.includes('{++beta++}'), `noDialog=${insertSelNoDialog} source=${JSON.stringify(insertSelSource)}`)
-const insertSelIns = await page.locator('#rendered ins').filter({ hasText: 'beta' }).count()
-check('insert mode by selection renders <ins>beta</ins>', insertSelIns > 0, `ins=${insertSelIns}`)
+check(
+  'insert substitution writes the addition immediately after the strike',
+  insertSelSource === '# Insert sel\n\nalpha {--beta--}{++gamma++} gamma\n',
+  JSON.stringify(insertSelSource),
+)
+const insertSelDel = await page.locator('#rendered del').filter({ hasText: 'beta' }).count()
+const insertSelIns = await page.locator('#rendered ins').filter({ hasText: 'gamma' }).count()
+const insertSelAdjacent = await page.evaluate(() => {
+  const del = [...document.querySelectorAll('#rendered del')].find((el) => (el.textContent || '') === 'beta')
+  const next = del ? del.nextElementSibling : null
+  return !!next && next.tagName === 'INS' && (next.textContent || '') === 'gamma'
+})
+check(
+  'insert substitution renders adjacent <del>beta</del><ins>gamma</ins>',
+  insertSelDel > 0 && insertSelIns > 0 && insertSelAdjacent,
+  `del=${insertSelDel} ins=${insertSelIns} adjacent=${insertSelAdjacent}`,
+)
 await page.locator('[data-testid="menu-review"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
 await page.locator('[data-testid="action-review.acceptAll"]').click()
@@ -1211,9 +1241,51 @@ await page.waitForTimeout(800)
 const insertSelAccepted = (await page.locator('#rendered').textContent()) || ''
 const insertSelInsAfter = await page.locator('#rendered ins').count()
 check(
-  'insert mode by selection accept-all collapses insert to plain text',
-  insertSelAccepted.includes('beta') && !insertSelAccepted.includes('++') && insertSelInsAfter === 0,
+  'insert substitution accept-all keeps the replacement and drops the strike',
+  insertSelAccepted.includes('alpha gamma gamma') && !insertSelAccepted.includes('++') && !insertSelAccepted.includes('--') && insertSelInsAfter === 0,
   `ins=${insertSelInsAfter} text=${JSON.stringify(insertSelAccepted.slice(0, 90))}`,
+)
+
+// Cancelling the replacement dialog keeps the already-applied deletion: it is
+// a legitimate, undoable CriticMarkup mark, not a half-finished edit.
+const insertCancelPath = _join(reviewDir, 'insert-sel-cancel.md')
+_ws(insertCancelPath, '# Insert cancel\n\nalpha beta gamma\n')
+await page.locator('input[type=file]').setInputFiles(insertCancelPath)
+await page.waitForTimeout(800)
+await page.locator('#rendered p').first().click()
+await page.waitForTimeout(200)
+await page.locator('[data-testid="action-review.insert"]').click()
+await page.waitForTimeout(200)
+await page.evaluate(() => {
+  const root = document.querySelector('#rendered')
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let node
+  while ((node = tw.nextNode())) {
+    const idx = node.textContent.indexOf('beta')
+    if (idx >= 0) {
+      const r = document.createRange()
+      r.setStart(node, idx)
+      r.setEnd(node, idx + 4)
+      const s = window.getSelection()
+      s.removeAllRanges()
+      s.addRange(r)
+      break
+    }
+  }
+})
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForTimeout(1200)
+// Escape dismisses the shared dialog (the backdrop/Cancel paths go through
+// the same cancel handler).
+await page.keyboard.press('Escape')
+await page.waitForTimeout(600)
+const insertCancelDialog = await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)
+const insertCancelSource = (await page.evaluate(() => window.getSourceText())) || ''
+const insertCancelDel = await page.locator('#rendered del').filter({ hasText: 'beta' }).count()
+check(
+  'cancelling the insert dialog keeps the deletion only',
+  !insertCancelDialog && insertCancelSource === '# Insert cancel\n\nalpha {--beta--} gamma\n' && insertCancelDel > 0,
+  `dialog=${insertCancelDialog} del=${insertCancelDel} source=${JSON.stringify(insertCancelSource)}`,
 )
 
 // Accept sel works from the rendered view: select a block, then Review >

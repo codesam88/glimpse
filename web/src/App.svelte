@@ -1967,14 +1967,43 @@
       reviewMode = null
     } else if (reviewMode === 'insert') {
       if (selected.trim()) {
+        // Insert over a selection is a substitution: strike the selection
+        // through first (the same Delete-mode wrap), then ask for the
+        // replacement, whose addition is placed immediately after the
+        // strikethrough ({--old--}{++new++}). Cancelling the dialog keeps the
+        // already-applied deletion: it is a legitimate CriticMarkup mark and
+        // undo restores the text, so there is nothing half-written to lose.
+        // Span/offset work goes through the scope chunk so included blocks
+        // resolve against the included file, like the note path.
         const span = locateSelectionInChunk(sc.chunk, selected)
         if (!span) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
+        const deletion = wrapWithMarkers(sc.chunk.slice(span.start, span.end), 'deletion')
         const res = await applyBlockEdit(startBlock, (c) => {
           const inner = locateSelectionInChunk(c, selected)
           if (!inner) return null
-          return c.slice(0, inner.start) + wrapWithMarkers(c.slice(inner.start, inner.end), 'addition') + c.slice(inner.end)
+          return c.slice(0, inner.start) + wrapWithMarkers(c.slice(inner.start, inner.end), 'deletion') + c.slice(inner.end)
         })
-        if (res.ok) reviewMode = null
+        if (!res.ok) { sel.removeAllRanges(); return }
+        reviewMode = null
+        // The insertion point is the end of the deletion just written; the
+        // builder reads the live text when the dialog is confirmed, so it
+        // splices into the post-deletion document at that offset.
+        const insertAt = span.start + deletion.length
+        const buildInsertOn = (base, commentText) => base.slice(0, sc.startOff + insertAt) + wrapWithMarkers(commentText, 'addition') + base.slice(sc.startOff + insertAt)
+        commentDialog = {
+          mode: 'insert',
+          item: null,
+          pending: {
+            blockLine: sc.blockLine,
+            blockVLine: sc.blockVLine,
+            includePath: sc.incPath,
+            buildText: sc.incPath ? null : (_author, commentText) => buildInsertOn(text, commentText),
+            buildIncludeText: sc.incPath ? (_author, commentText) => buildInsertOn(includeTexts.get(sc.incPath) ?? sc.base, commentText) : null,
+            markerOffsetAbs: sc.startOff + insertAt + 1,
+          },
+          author: '',
+          text: '',
+        }
       } else {
         const clickNode = range.startContainer.nodeType === 3 ? range.startContainer : range.startContainer.firstChild
         const clickOffset = range.startOffset
