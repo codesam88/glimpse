@@ -2025,6 +2025,40 @@ check(
   )
 }
 
+// Nav history across a fixture reload and a file open: the Reload action
+// (fixture in browser mode) resets the stack, opening a document appends, and
+// Back/Forward walk it. Pins the shared document-adoption path.
+await page.locator('[data-testid="menu-file"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('.menu-popover [data-testid="action-file.reload"]').click()
+await page.waitForTimeout(900)
+const navState = () =>
+  page.evaluate(() => ({
+    path: (document.querySelector('.toolbar-mid .path')?.textContent || '').trim(),
+    h1: (document.querySelector('#rendered h1')?.textContent || '').trim(),
+    backDisabled: document.querySelector('[data-testid="action-nav.back"]')?.disabled ?? null,
+    forwardDisabled: document.querySelector('[data-testid="action-nav.forward"]')?.disabled ?? null,
+  }))
+const navFixture = await navState()
+const navDocPath = fileURLToPath(new URL('../web/public/inc-2.md', import.meta.url))
+await page.locator('input[type=file]').setInputFiles(navDocPath)
+await page.waitForTimeout(900)
+const navDoc = await navState()
+await page.locator('[data-testid="action-nav.back"]').click({ timeout: 3000 }).catch(() => {})
+await page.waitForTimeout(900)
+const navBack = await navState()
+await page.locator('[data-testid="action-nav.forward"]').click({ timeout: 3000 }).catch(() => {})
+await page.waitForTimeout(900)
+const navForward = await navState()
+check(
+  'nav history: reload resets to fixture, open appends, back/forward walk it',
+  navFixture.path === 'fixture.md' && navFixture.h1 === 'Glimpse fixture' && navFixture.backDisabled === true &&
+    navDoc.path === 'inc-2.md' && navDoc.h1 === 'Included 2' && navDoc.backDisabled === false &&
+    navBack.path === 'fixture.md' && navBack.h1 === 'Glimpse fixture' && navBack.forwardDisabled === false &&
+    navForward.path === 'inc-2.md' && navForward.h1 === 'Included 2' && navForward.backDisabled === false,
+  JSON.stringify({ navFixture, navDoc, navBack, navForward }),
+)
+
 const pageErrs = pageErrors.length
 check('zero page errors', pageErrs === 0, pageErrors.slice(0, 3).join(' | '))
 check('benign RO notice at most once (no real churn)', benignRoNotices <= 1, `notices=${benignRoNotices}`)

@@ -638,9 +638,70 @@
     }
   }
 
+  // Single adoption path for every document switch: set the path and text,
+  // re-render, reset dirty state, re-arm the parent watcher, then update nav
+  // history and undo. Callers keep their own guards (dirty/conflict, error
+  // handling, anchor capture) and the scroll policy rides on `scroll`.
+  //   scroll:    loadText scroll mode ('top' | 'anchor' | 'none')
+  //   renderOnly: wrap the text in a mmd fence (linked .mmd documents)
+  //   watch:     re-arm the parent file watcher
+  //   history:   'push' appends like a user navigation (50-entry cap),
+  //              'append' appends only when the stack top is a different doc
+  //              (file input), 'reset' replaces the stack with just this
+  //              document, 'none' leaves the stack to the caller
+  //              (back/forward, reload).
+  // Deliberate per-caller drift, preserved here rather than normalised:
+  // fixtures never touch dirty/lastSavedHash/undo (they are demo reloads, not
+  // user navigations) and replace the nav stack outright; onFile arms no
+  // watcher (browser mode has no fs events), keeps lastSavedHash, and clears
+  // undo unconditionally.
+  async function adoptDocument(path, source, {
+    scroll = 'top',
+    renderOnly = false,
+    watch = true,
+    history = 'push',
+    dirtyReset = true,
+    savedHashReset = true,
+    undoReset = 'changed',
+  } = {}) {
+    const prevPath = currentPath
+    const finalText = renderOnly ? '```mermaid\n' + source + '\n```' : source
+    previewBlockSnapshot = null
+    currentPath = path
+    text = finalText
+    lastHash = ''
+    await loadText(finalText, scroll)
+    if (dirtyReset) dirty = false
+    if (savedHashReset) lastSavedHash = null
+    if (watch) await watchParent(path)
+    if (history === 'push' || history === 'append') {
+      const top = navHistory[navHistory.length - 1]
+      // 'push' treats the call as a navigation: compare against the previous
+      // document. 'append' is the file-input flow, which only appends when the
+      // top of the stack is a different document and otherwise leaves an
+      // existing forward entry untouched.
+      const navigates = history === 'push' ? !!path && path !== prevPath : !!path && top !== path
+      if (navigates) {
+        if (navIndex < navHistory.length - 1) navHistory = navHistory.slice(0, navIndex + 1)
+        if (history === 'append' || navHistory.length === 0 || navHistory[navHistory.length - 1] !== path) {
+          navHistory.push(path)
+          if (navHistory.length > 50) navHistory.shift()
+          navHistory = [...navHistory]
+        }
+        navIndex = navHistory.length - 1
+      }
+    } else if (history === 'reset') {
+      navHistory = path ? [path] : []
+      navIndex = path ? 0 : -1
+    }
+    if (undoReset === 'always' || (undoReset === 'changed' && path !== prevPath)) {
+      undoStack = []
+      redoStack = []
+    }
+  }
+
   async function openPath(path, preserveScroll = false, fromNav = false) {
     if (!path) return false
-    const prevPath = currentPath
     // dirty guard for switching to a different document
     if (dirty && path !== currentPath && path !== '') {
       try {
@@ -666,35 +727,15 @@
           t = await r.text()
         } else throw e
       }
-      // Any document switch invalidates the previous document's block node.
-      previewBlockSnapshot = null
-      currentPath = path
-      text = t
-      lastHash = ''
-      await loadText(t, preserveScroll ? 'none' : 'top')
-      dirty = false
-      lastSavedHash = null
+      await adoptDocument(path, t, {
+        scroll: preserveScroll ? 'none' : 'top',
+        history: fromNav ? 'none' : 'push',
+      })
       if (preserveScroll) {
         await tick()
         requestAnimationFrame(() => {
           if (anchor) restoreAnchor(anchor)
         })
-      }
-      await watchParent(path)
-      // history push
-      if (!fromNav && path && path !== prevPath) {
-        if (navIndex < navHistory.length - 1) navHistory = navHistory.slice(0, navIndex + 1)
-        if (navHistory.length === 0 || navHistory[navHistory.length - 1] !== path) {
-          navHistory.push(path)
-          if (navHistory.length > 50) { navHistory.shift() }
-          navHistory = [...navHistory]
-        }
-        navIndex = navHistory.length - 1
-      }
-      // clear undo/redo on doc switch
-      if (path !== prevPath) {
-        undoStack = []
-        redoStack = []
       }
       return true
     } catch (e) {
@@ -712,14 +753,18 @@
     error = ''
     try {
       const r = await fetch('/fixture.md')
+      // Set before the ok check, as before: a failed fixture fetch leaves the
+      // path pointed at the demo document while the old text stays rendered.
       currentPath = 'fixture.md'
       if (!r.ok) throw new Error('fixture not found (' + r.status + ')')
       const t = await r.text()
-      text = t
-      lastHash = ''
-      await loadText(t, 'top')
-      navHistory = ['fixture.md']
-      navIndex = 0
+      await adoptDocument('fixture.md', t, {
+        watch: false,
+        history: 'reset',
+        dirtyReset: false,
+        savedHashReset: false,
+        undoReset: 'none',
+      })
     } catch (e) {
       error = String(e)
     } finally {
@@ -735,11 +780,13 @@
       currentPath = 'fixture-review.md'
       if (!r.ok) throw new Error('review fixture not found (' + r.status + ')')
       const t = await r.text()
-      text = t
-      lastHash = ''
-      await loadText(t, 'top')
-      navHistory = ['fixture-review.md']
-      navIndex = 0
+      await adoptDocument('fixture-review.md', t, {
+        watch: false,
+        history: 'reset',
+        dirtyReset: false,
+        savedHashReset: false,
+        undoReset: 'none',
+      })
     } catch (e) {
       error = String(e)
     } finally {
@@ -754,21 +801,14 @@
     error = ''
     try {
       const t = await f.text()
-      text = t
-      currentPath = f.name
-      lastHash = ''
-      await loadText(t, 'top')
-      dirty = false
-      const p = f.name
-      if (navHistory.length === 0 || navHistory[navHistory.length - 1] !== p) {
-        if (navIndex < navHistory.length - 1) navHistory = navHistory.slice(0, navIndex + 1)
-        navHistory.push(p)
-        if (navHistory.length > 50) navHistory.shift()
-        navHistory = [...navHistory]
-        navIndex = navHistory.length - 1
-      }
-      undoStack = []
-      redoStack = []
+      // Browser file input: no fs watcher exists, and undo is cleared even
+      // when the same basename is re-selected (kept from the original flow).
+      await adoptDocument(f.name, t, {
+        watch: false,
+        history: 'append',
+        savedHashReset: false,
+        undoReset: 'always',
+      })
     } catch (err) {
       error = String(err)
     } finally {
@@ -1210,40 +1250,19 @@
   }
 
   async function handleLinkedDocument(resolved, src, renderOnly) {
-    const prevPath = currentPath
-    let finalSrc = src
-    if (renderOnly) finalSrc = '```mermaid\n' + src + '\n```'
+    const finalSrc = renderOnly ? '```mermaid\n' + src + '\n```' : src
     // dirty guard
     if (dirty && resolved !== currentPath) {
       conflict = { diskText: finalSrc, diskHash: hashText(finalSrc), path: resolved, navigation: true }
       return
     }
-    // mimic openPath but with provided text
     conflict = null
     ignoredDiskHash = null
     loading = true
     error = ''
     try {
-      currentPath = resolved
-      text = finalSrc
-      lastHash = ''
-      await loadText(finalSrc, 'top')
-      dirty = false
-      lastSavedHash = null
-      await watchParent(resolved)
-      if (resolved && resolved !== prevPath) {
-        if (navIndex < navHistory.length - 1) navHistory = navHistory.slice(0, navIndex + 1)
-        if (navHistory.length === 0 || navHistory[navHistory.length - 1] !== resolved) {
-          navHistory.push(resolved)
-          if (navHistory.length > 50) navHistory.shift()
-          navHistory = [...navHistory]
-        }
-        navIndex = navHistory.length - 1
-      }
-      if (resolved !== prevPath) {
-        undoStack = []
-        redoStack = []
-      }
+      // Same adoption as openPath, but with text already in hand.
+      await adoptDocument(resolved, src, { renderOnly })
     } catch (e) {
       error = String(e)
       html = ''
@@ -1713,19 +1732,16 @@
     if (!conflict) return
     const a = captureAnchor()
     const newText = conflict.diskText
-    const targetPath = conflict.path
+    const targetPath = conflict.path || currentPath
     const wasNav = !!conflict.navigation
     ignoredDiskHash = null
     conflict = null
-    if (targetPath && targetPath !== currentPath) {
-      currentPath = targetPath
-      await watchParent(targetPath)
-    }
-    text = newText
-    lastHash = ''
-    await loadText(newText)
-    dirty = false
-    lastSavedHash = null
+    await adoptDocument(targetPath, newText, {
+      scroll: 'anchor',
+      watch: !!targetPath && targetPath !== currentPath,
+      history: 'none',
+      undoReset: wasNav ? 'always' : 'none',
+    })
     requestAnimationFrame(() => restoreAnchor(a))
     // if this was a navigation, advance history index now
     if (wasNav && targetPath) {
@@ -1737,8 +1753,6 @@
         navHistory = [...navHistory]
         navIndex = navHistory.length - 1
       }
-      undoStack = []
-      redoStack = []
     }
   }
 
