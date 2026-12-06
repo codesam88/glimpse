@@ -2924,7 +2924,7 @@
   .toolbar-mid .path { position: static; }
   .toolbar-mid .path[data-tip]::after { left: 0; transform: none; }
   .mode-badge button { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 0.2rem; height: auto; }
-  .preview-scroll.review-mode { cursor: crosshair; }
+  .preview-scroll.review-mode { cursor: text; }
   :global(.diagram-placeholder) { position: relative; }
   :global(.diagram-controls) { position: absolute; top: 0.4rem; right: 0.4rem; display: flex; gap: 0.25rem; opacity: 0; transition: opacity 0.15s; z-index: 5; }
   :global(.diagram-placeholder:hover .diagram-controls),
