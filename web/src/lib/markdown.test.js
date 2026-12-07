@@ -117,6 +117,28 @@ describe('markdown rendering laws', () => {
     expect(md.render('# Mixed Case Heading')).toContain('id="mixed-case-heading"')
   })
 
+  const headingIds = (src) =>
+    Array.from(md.render(src).matchAll(/<h[1-6][^>]*\sid="([^"]+)"/g), (m) => m[1])
+
+  it('heading dedupe: explicit {#bar} then auto # Bar share one namespace (first wins)', () => {
+    expect(headingIds('# Foo {#bar}\n\n# Bar')).toEqual(['bar', 'bar-1'])
+  })
+
+  it('heading dedupe: auto # Bar then explicit {#bar} share one namespace (first wins)', () => {
+    expect(headingIds('# Bar\n\n# Foo {#bar}')).toEqual(['bar', 'bar-1'])
+  })
+
+  it('heading dedupe: auto-only duplicates still slug-dedupe as before', () => {
+    expect(headingIds('# Foo\n\n# Foo\n\n# Foo')).toEqual(['foo', 'foo-1', 'foo-2'])
+  })
+
+  it('heading dedupe: no duplicate ids in either cross-path order', () => {
+    for (const src of ['# Foo {#bar}\n\n# Bar', '# Bar\n\n# Foo {#bar}']) {
+      const ids = headingIds(src)
+      expect(new Set(ids).size).toBe(ids.length)
+    }
+  })
+
   it('sanitize: script removed', () => {
     const raw = md.render('<script>alert(1)</script>')
     const clean = sanitizeHtml(raw)
