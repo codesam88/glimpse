@@ -1128,9 +1128,60 @@ for (const [label, dismiss] of dismissers) {
   }
 }
 
+// Context menu (framework Menu.ContextTrigger over each comment card):
+// right-click lists the three review actions, Escape dismisses it, and an
+// anchor near the viewport's bottom-right corner is flipped/slid fully inside.
+const ctxCard = page.locator('.comment-card').filter({ hasText: 'edited later' }).first()
+await page.setViewportSize({ width: 590, height: 300 })
+await page.evaluate(() => {
+  const cards = document.querySelector('.comment-cards')
+  const scroller = cards && cards.closest('.sidebar-body')
+  if (scroller) scroller.scrollTop = scroller.scrollHeight
+})
+await ctxCard.scrollIntoViewIfNeeded()
+await page.waitForTimeout(150)
+const ctxCardBox = await ctxCard.boundingBox()
+const ctxVp = page.viewportSize()
+const ctxNearCorner = !!ctxCardBox && !!ctxVp &&
+  ctxCardBox.x + ctxCardBox.width >= ctxVp.width - 48 &&
+  ctxCardBox.y + ctxCardBox.height >= ctxVp.height - 48
+await ctxCard.click({
+  button: 'right',
+  position: {
+    x: Math.max(1, (ctxCardBox?.width || 40) - 4),
+    y: Math.max(1, (ctxCardBox?.height || 20) - 4),
+  },
+})
+await page.waitForSelector('.context-menu', { state: 'visible', timeout: 5000 })
+const ctxActionLabels = (await page.locator('.context-menu button').allTextContents()).map((t) => t.trim())
+const ctxMenuBox = await page.locator('.context-menu').boundingBox()
+const ctxInside = !!ctxMenuBox && !!ctxVp &&
+  ctxMenuBox.x >= -0.5 && ctxMenuBox.y >= -0.5 &&
+  ctxMenuBox.x + ctxMenuBox.width <= ctxVp.width + 0.5 &&
+  ctxMenuBox.y + ctxMenuBox.height <= ctxVp.height + 0.5
+check(
+  'context menu lists Edit / Reply / Delete',
+  ['Edit', 'Reply', 'Delete'].every((label) => ctxActionLabels.some((t) => t.includes(label))),
+  ctxActionLabels.join(' | '),
+)
+check(
+  'context menu near the viewport corner stays fully inside',
+  ctxNearCorner && ctxInside,
+  JSON.stringify({ ctxNearCorner, card: ctxCardBox, menu: ctxMenuBox, vp: ctxVp }),
+)
+await page.keyboard.press('Escape')
+const ctxClosed = await page
+  .locator('.context-menu')
+  .waitFor({ state: 'hidden', timeout: 3000 })
+  .then(() => true)
+  .catch(() => false)
+check('context menu closes on Escape', ctxClosed, ctxClosed ? '' : 'still visible')
+await page.setViewportSize(vp)
+await page.waitForTimeout(100)
+
 // Context-menu Edit opens the same prefilled dialog.
-await editedCard.click({ button: 'right' })
-await page.waitForTimeout(200)
+await ctxCard.click({ button: 'right' })
+await page.waitForSelector('.context-menu', { state: 'visible', timeout: 5000 })
 await page.locator('.context-menu button').filter({ hasText: 'Edit' }).first().click()
 await page.waitForSelector('[data-testid="comment-dialog"]', { state: 'visible', timeout: 5000 })
 const ctxEditState = await readEditDialog()
