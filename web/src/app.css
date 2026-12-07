@@ -68,6 +68,11 @@
    highlighted item (data-highlighted) is the visible focus cue. Triggers keep
    their :focus-visible ring for keyboard users — only the popover is muted. */
 .menu-popover { outline: none; }
+/* Comment context menu (Menu.ContextTrigger). The content lives in a Portal and
+   is rendered by the Skeleton component, so these selectors stay global. */
+.context-menu { display: flex; flex-direction: column; gap: 0.25rem; min-width: 160px; padding: 0.4rem; border: 1px solid var(--chrome-border); border-radius: 3px; background: var(--chrome-bg-raised); box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
+.context-menu button { justify-content: flex-start; }
+.context-menu .comment-meta { padding: 0.1rem 0.25rem; }
 body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: var(--chrome-bg); color: var(--chrome-text); }
 #app { height: 100vh; display: flex; flex-direction: column; }
 * { box-sizing: border-box; }
