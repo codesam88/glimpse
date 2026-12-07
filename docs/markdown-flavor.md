@@ -15,9 +15,9 @@ compatibility guide.
 | Headings | `# H1` … `###### H6` | yes | yes | yes | Slugger ids; `{#id}` overrides (pandoc subset) |
 | Emphasis | `*italic*`, `**bold**` | yes | yes | yes | markdown-it |
 | Strikethrough | `~~text~~` | yes | yes (extension) | yes | markdown-it |
-| Links | `[text](url)`, autolinks | yes | yes | yes | title attrs; auto-shorten raw links; click router |
+| Links | `[text](url)`, autolinks | yes | yes | yes | href shown as a CSS-only tooltip (no native title); auto-shorten raw links; click router |
 | Images | `![alt](url)` | yes | yes | yes | |
-| Code inline | `` `code` `` | yes | yes | yes | |
+| Code inline | `` `code` `` | yes | yes | yes | neutral surface chip (not link colour); monospace |
 | Code fences | ``` ```lang ``` | yes | yes | yes | highlight.js + diagram fences |
 | Tables | GFM table syntax | yes | (extension) | yes | markdown-it |
 | Task lists | `- [x] item` | yes | no | yes | markdown-it-task-lists |

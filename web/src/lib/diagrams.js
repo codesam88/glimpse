@@ -137,13 +137,15 @@ function addDiagramControls(ph) {
   const btnFull = document.createElement('button')
   btnFull.type = 'button'
   btnFull.setAttribute('data-diagram-action', 'fullwidth')
-  btnFull.setAttribute('title', 'Toggle full width')
+  // Icon-only control: the tooltip carries the meaning. data-tip (not the
+  // native title) keeps WebKitGTK from leaving stale tooltip frames.
+  btnFull.setAttribute('data-tip', 'Toggle full width')
   btnFull.setAttribute('aria-label', 'Toggle full width')
   btnFull.textContent = '⤢'
   const btnFs = document.createElement('button')
   btnFs.type = 'button'
   btnFs.setAttribute('data-diagram-action', 'fullscreen')
-  btnFs.setAttribute('title', 'Fullscreen')
+  btnFs.setAttribute('data-tip', 'Fullscreen')
   btnFs.setAttribute('aria-label', 'Fullscreen')
   btnFs.textContent = '⛶'
   ctrl.appendChild(btnFull)

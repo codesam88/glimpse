@@ -821,11 +821,11 @@ await page.waitForTimeout(1000)
 await page.locator('[data-testid="tab-comments"]').click().catch(() => {})
 await page.waitForTimeout(300)
 
-// Nested comment chip: no text in viewer, one chip, title has full text.
+// Nested comment chip: no text in viewer, one chip, data-tip has full text.
 const chipCount = await page.locator('#rendered .critic.comment').count()
 check('nested: critic chips present', chipCount >= 2, `${chipCount}`)
-const chipTitle = await page.locator('#rendered .critic.comment').first().getAttribute('title')
-check('nested: chip title has outer + inner', (chipTitle || '').includes('outer note') && (chipTitle || '').includes('inner reply'), chipTitle || '')
+const chipTipText = await page.locator('#rendered .critic.comment').first().getAttribute('data-tip')
+check('nested: chip tooltip has outer + inner', (chipTipText || '').includes('outer note') && (chipTipText || '').includes('inner reply'), chipTipText || '')
 const renderedText = await page.locator('#rendered').textContent()
 check('nested: no comment text/leak in viewer', !(renderedText || '').includes('outer note') && !(renderedText || '').includes('inner reply') && !(renderedText || '').includes('<<}'), '')
 // sidebar threaded: parent excerpt has outer/out not inner
@@ -2178,6 +2178,177 @@ check(
   'CriticMarkup <mark> text stays legible on the yellow (contrast >= 4.5)',
   markSnapshots.every((r) => r.contrast >= 4.5),
   markSnapshots.map((r) => `${r.preset}/${r.mode}=${r.contrast.toFixed(2)}`).join(' '),
+)
+
+// Rendered-view interactive tooltips + inline code treatment. Native title
+// tooltips left stale frames on WebKitGTK (same mechanism as the quickbar),
+// so rendered links, critic chips and diagram controls carry data-tip and a
+// CSS-only ::after instead. Inline code is a neutral surface chip, not the
+// brand/link-tinted treatment Skeleton applies to every <code>.
+const renderedTipPath = join(tmpdir(), 'glimpse-e2e-rendered-tooltips.md')
+writeFileSync(renderedTipPath, [
+  '# Rendered tooltips',
+  '',
+  'Prose with `inline code` and a [link](https://example.invalid/deep/path) plus {>> chip note <<}.',
+  '',
+  '```python',
+  'def f(x):',
+  '    return x + 1',
+  '```',
+  '',
+  '```mermaid',
+  'flowchart LR',
+  '  A --> B',
+  '```',
+  '',
+  'Tail paragraph.',
+].join('\n'))
+await page.locator('input[type=file]').setInputFiles(renderedTipPath)
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForFunction(
+  () => document.querySelectorAll('#rendered .diagram-placeholder svg').length > 0,
+  undefined,
+  { timeout: 20000 },
+)
+await page.waitForTimeout(600)
+
+const renderedTipPrev = await page.evaluate(() => ({
+  preset: document.documentElement.getAttribute('data-theme'),
+  mode: document.documentElement.getAttribute('data-mode'),
+}))
+const inlineCodeModes = []
+for (const mode of ['light', 'dark']) {
+  inlineCodeModes.push(await page.evaluate((m) => {
+    const root = document.documentElement
+    root.setAttribute('data-mode', m)
+    const code = document.querySelector('#rendered p code')
+    const link = document.querySelector('#rendered p a')
+    const probe = document.createElement('span')
+    probe.style.background = 'var(--color-surface-100-900)'
+    document.body.appendChild(probe)
+    const surface = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    const cs = code ? getComputedStyle(code) : null
+    return {
+      mode: m,
+      codeColor: cs?.color || null,
+      codeBg: cs?.backgroundColor || null,
+      surface,
+      font: cs?.fontFamily || null,
+      linkColor: link ? getComputedStyle(link).color : null,
+    }
+  }, mode))
+}
+await page.evaluate((prev) => {
+  const root = document.documentElement
+  if (prev.preset) root.setAttribute('data-theme', prev.preset)
+  else root.removeAttribute('data-theme')
+  if (prev.mode) root.setAttribute('data-mode', prev.mode)
+  else root.removeAttribute('data-mode')
+}, renderedTipPrev)
+for (const row of inlineCodeModes) console.log(`[inline-code] ${JSON.stringify(row)}`)
+check(
+  'inline code is a neutral surface chip (not link colour) in light and dark',
+  inlineCodeModes.length === 2 && inlineCodeModes.every((r) =>
+    r.codeColor && r.linkColor && r.codeColor !== r.linkColor &&
+    r.codeBg === r.surface && /mono/i.test(r.font || '')),
+  inlineCodeModes.map((r) => `${r.mode}: color=${r.codeColor} link=${r.linkColor} bg=${r.codeBg} surface=${r.surface}`).join(' | '),
+)
+
+// Fenced blocks are a different surface: the inline-code chip rule must not
+// leak into pre > code (background, border, padding), and highlight.js must
+// still colour the tokens.
+const fencedCode = await page.evaluate(() => {
+  const pre = document.querySelector('#rendered pre')
+  const code = pre?.querySelector('code')
+  if (!pre || !code) return null
+  const probe = document.createElement('span')
+  probe.style.background = 'var(--color-surface-100-900)'
+  document.body.appendChild(probe)
+  const surface = getComputedStyle(probe).backgroundColor
+  probe.remove()
+  const cs = getComputedStyle(code)
+  const keyword = code.querySelector('.hljs-keyword')
+  return {
+    preBg: getComputedStyle(pre).backgroundColor,
+    surface,
+    codeBg: cs.backgroundColor,
+    borderWidth: cs.borderTopWidth,
+    paddingInline: cs.paddingInlineStart,
+    keywordColor: keyword ? getComputedStyle(keyword).color : null,
+    codeColor: cs.color,
+  }
+})
+check(
+  'fenced blocks keep their own surface, no inline-chip border/padding, syntax colours intact',
+  !!fencedCode && fencedCode.preBg === fencedCode.surface &&
+    fencedCode.codeBg === 'rgba(0, 0, 0, 0)' &&
+    fencedCode.borderWidth === '0px' && fencedCode.paddingInline === '0px' &&
+    !!fencedCode.keywordColor && fencedCode.keywordColor !== fencedCode.codeColor,
+  JSON.stringify(fencedCode),
+)
+
+// Shared assertion body for an inline data-tip host: the tip appears on
+// hover with no transition layer, pointer-events: none, vanishes when the
+// pointer leaves, and the host's own box is unchanged (absolute pseudo).
+const probeInlineTip = async (label, locator) => {
+  if ((await locator.count()) === 0) return { label, missing: true, tip: null }
+  const tip = await locator.getAttribute('data-tip')
+  const before = await locator.boundingBox()
+  await locator.hover()
+  await page.waitForTimeout(120)
+  const hover = await locator.evaluate((el) => {
+    const cs = getComputedStyle(el, '::after')
+    return {
+      content: cs.content,
+      display: cs.display,
+      pointerEvents: cs.pointerEvents,
+      position: cs.position,
+      transitionProperty: cs.transitionProperty,
+      transitionDuration: cs.transitionDuration,
+    }
+  })
+  const after = await locator.boundingBox()
+  await page.mouse.move(2, 2)
+  await page.waitForTimeout(120)
+  const away = await locator.evaluate((el) => getComputedStyle(el, '::after').content)
+  const noTransition = hover.transitionProperty === 'none' || hover.transitionDuration === '0s'
+  const sameBox = !!before && !!after &&
+    Math.abs(before.x - after.x) < 0.5 && Math.abs(before.y - after.y) < 0.5 &&
+    Math.abs(before.width - after.width) < 0.5 && Math.abs(before.height - after.height) < 0.5
+  return { label, tip, hover, away, noTransition, sameBox }
+}
+
+const linkTip = await probeInlineTip('link', page.locator('#rendered p a[data-tip]').first())
+const chipTip = await probeInlineTip('chip', page.locator('#rendered .critic.comment[data-tip]').first())
+
+// Diagram controls live inside the rendered view too: same data-tip source,
+// and the hover of the placeholder reveals the controls first.
+await page.locator('#rendered .diagram-placeholder').first().hover()
+const diagramBtn = page.locator('#rendered .diagram-controls [data-diagram-action="fullscreen"]').first()
+const diagramTip = await probeInlineTip('diagram', diagramBtn)
+
+const renderedTips = [linkTip, chipTip, diagramTip]
+for (const t of renderedTips) console.log(`[rendered-tip] ${JSON.stringify(t)}`)
+check(
+  'rendered link/chip/diagram tooltips: CSS tip on hover, gone on mouse-away, no transition, pointer-events none',
+  renderedTips.every((t) =>
+    !t.missing && !!t.tip && t.hover.content.includes(t.tip) && t.hover.display !== 'none' &&
+    t.hover.pointerEvents === 'none' && t.hover.position === 'absolute' &&
+    t.noTransition && t.away === 'none'),
+  JSON.stringify(renderedTips.map((t) => ({ label: t.label, missing: !!t.missing, tip: t.tip, content: t.hover?.content, away: t.away, sameBox: t.sameBox }))),
+)
+check(
+  'rendered tooltips do not disturb layout (host box unchanged on hover)',
+  renderedTips.every((t) => !t.missing && t.sameBox),
+  JSON.stringify(renderedTips.map((t) => ({ label: t.label, missing: !!t.missing, sameBox: t.sameBox }))),
+)
+const renderedNativeTitles = await page.locator('#rendered [title]').count()
+const renderedSvgTitles = await page.locator('#rendered svg [title]').count()
+check(
+  'rendered view has zero native title attributes (links, chips, diagram controls)',
+  renderedNativeTitles === 0 && renderedSvgTitles === 0,
+  `titleAttrs=${renderedNativeTitles} svgTitleAttrs=${renderedSvgTitles}`,
 )
 
 await page.locator('[data-testid="menu-file"]').click()

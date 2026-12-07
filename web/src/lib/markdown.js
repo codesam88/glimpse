@@ -85,7 +85,9 @@ function linkEnhancePlugin(md) {
         const t = children[i]
         if (t.type !== 'link_open') continue
         const href = t.attrGet('href') || ''
-        try { t.attrSet('title', href) } catch (e) {}
+        // CSS-only tooltip (data-tip) instead of a native title: WebKitGTK's
+        // native tooltip window leaves stale frames behind. Text unchanged.
+        try { t.attrSet('data-tip', href) } catch (e) {}
         try { t.attrSet('data-href', href) } catch (e) {}
         if (t.info !== 'auto') continue
         let j = i + 1
@@ -460,7 +462,7 @@ export function createMarkdown() {
     const rc = (t.meta && t.meta.threadCount) ? t.meta.threadCount : 1
     const title = md.utils.escapeHtml((t.meta && t.meta.fullText) || '')
     const chip = rc > 1 ? '💬' + rc : '💬'
-    return '<span class="critic comment comment-marker" title="' + title + '">' + chip + '</span>'
+    return '<span class="critic comment comment-marker" data-tip="' + title + '">' + chip + '</span>'
   }
   // markdown-it-critic's inline rules return true in `silent` mode without
   // advancing state.pos, which crashes markdown-it when validating inside
