@@ -32,8 +32,10 @@ outline.
   rendered view and is written back to the source file. Autosave, auto-reload,
   and conflict protection, all configurable in Settings.
 - **3 themes + dark mode** — Skeleton presets (Cerberus, Rose Pine,
-  Terminus) with an independent light/dark toggle; diagram palettes are
-  derived from the active preset.
+  Terminus) are a content choice (they drive diagram palettes and code
+  themes); the app chrome follows the OS light/dark signal by default with
+  neutral system-style surfaces. One light/dark toggle flips chrome and
+  content together and overrides the OS default.
 - **Configurable keybindings** — `window.setKeybinding()`; sensible defaults
   everywhere (shortcuts shown in the menus).
 

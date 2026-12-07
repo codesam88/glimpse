@@ -5,6 +5,9 @@ import {
   DEFAULT_PRESET,
   PRESET_LABELS,
   normalizePreset,
+  normalizeStoredDark,
+  resolveAppearance,
+  systemPrefersDark,
   isLegacyDarkTheme,
   applyAppearance,
 } from './appearance.js'
@@ -46,6 +49,58 @@ describe('legacy settings migration laws', () => {
 
   it('isLegacyDarkTheme is total (never throws)', () => {
     fc.assert(fc.property(fc.anything(), (v) => typeof isLegacyDarkTheme(v) === 'boolean'), { numRuns: 300 })
+  })
+})
+
+describe('appearance source laws (system default vs manual override)', () => {
+  it('normalizeStoredDark maps stored values to boolean|null and is total', () => {
+    fc.assert(fc.property(fc.anything(), (v) => {
+      const out = normalizeStoredDark(v)
+      return out === null || typeof out === 'boolean'
+    }), { numRuns: 500 })
+    expect(normalizeStoredDark(true)).toBe(true)
+    expect(normalizeStoredDark('true')).toBe(true)
+    expect(normalizeStoredDark(false)).toBe(false)
+    expect(normalizeStoredDark('false')).toBe(false)
+    for (const v of [null, undefined, '', 'yes', 'dark', 0, 1, {}, []]) {
+      expect(normalizeStoredDark(v)).toBe(null)
+    }
+  })
+
+  it('a stored manual choice wins over the OS signal', () => {
+    fc.assert(fc.property(fc.boolean(), (os) => {
+      for (const stored of [true, 'true']) {
+        const r = resolveAppearance(stored, os)
+        if (r.dark !== true || r.source !== 'manual') return false
+      }
+      for (const stored of [false, 'false']) {
+        const r = resolveAppearance(stored, os)
+        if (r.dark !== false || r.source !== 'manual') return false
+      }
+      return true
+    }), { numRuns: 100 })
+  })
+
+  it('with no stored choice the OS signal is the default (source system)', () => {
+    fc.assert(fc.property(fc.boolean(), (os) => {
+      for (const stored of [null, undefined, '', 'yes', 0, 1, {}, []]) {
+        const r = resolveAppearance(stored, os)
+        if (r.dark !== os || r.source !== 'system') return false
+      }
+      return true
+    }), { numRuns: 100 })
+  })
+
+  it('resolveAppearance is total (never throws, boolean dark, known source)', () => {
+    fc.assert(fc.property(fc.anything(), fc.anything(), (stored, os) => {
+      const r = resolveAppearance(stored, os)
+      return typeof r.dark === 'boolean' && (r.source === 'manual' || r.source === 'system')
+    }), { numRuns: 500 })
+  })
+
+  it('systemPrefersDark is total (boolean, never throws)', () => {
+    fc.assert(fc.property(fc.constant(null), () => typeof systemPrefersDark() === 'boolean'), { numRuns: 10 })
+    expect(typeof systemPrefersDark()).toBe('boolean')
   })
 })
 

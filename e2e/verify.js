@@ -1988,6 +1988,127 @@ check(
   JSON.stringify(cleanedBindings),
 )
 
+// Chrome/content split: the OS signal is the default, the toggle overrides
+// it globally, presets stay a content choice, chrome stays preset-stable and
+// decoupled from the content surface.
+const splitSnap = () => page.evaluate(() => ({
+  theme: document.documentElement.dataset.theme,
+  mode: document.documentElement.dataset.mode,
+  headerBg: getComputedStyle(document.querySelector('[data-testid="app-header"]')).backgroundColor,
+  renderedBg: getComputedStyle(document.querySelector('#rendered')).backgroundColor,
+  svgCount: document.querySelectorAll('#rendered svg').length,
+}))
+// (a) with no stored preference the OS dark signal is the default — and auto
+// mode does not write a sticky stored choice.
+await page.evaluate(() => localStorage.clear())
+await page.emulateMedia({ colorScheme: 'dark' })
+await page.reload({ waitUntil: 'networkidle' })
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForTimeout(800)
+const osDefault = await page.evaluate(() => ({
+  mode: document.documentElement.dataset.mode,
+  stored: localStorage.getItem('dark'),
+}))
+check(
+  'no stored pref: OS dark signal defaults chrome+content to dark (nothing persisted)',
+  osDefault.mode === 'dark' && osDefault.stored === null,
+  JSON.stringify(osDefault),
+)
+// auto mode live-tracks the OS signal without a reload (listener only while
+// no manual choice is stored).
+await page.emulateMedia({ colorScheme: 'light' })
+await page.waitForFunction(() => document.documentElement.dataset.mode === 'light', { timeout: 5000 }).catch(() => {})
+const osLive = await page.evaluate(() => document.documentElement.dataset.mode)
+check('auto mode live-tracks the OS signal without reload', osLive === 'light', `mode=${osLive}`)
+// (b) the manual toggle overrides the OS and persists across reload.
+await chooseViewItem('action-theme-dark-mode')
+await page.emulateMedia({ colorScheme: 'light' })
+await page.reload({ waitUntil: 'networkidle' })
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForTimeout(800)
+const manualDark = await page.evaluate(() => ({
+  mode: document.documentElement.dataset.mode,
+  stored: localStorage.getItem('dark'),
+}))
+check(
+  'manual dark toggle wins over a light OS signal across reload',
+  manualDark.mode === 'dark' && manualDark.stored === 'true',
+  JSON.stringify(manualDark),
+)
+await chooseViewItem('action-theme-dark-mode')
+await page.emulateMedia({ colorScheme: 'dark' })
+await page.reload({ waitUntil: 'networkidle' })
+await page.waitForSelector('#rendered', { timeout: 15000 })
+await page.waitForTimeout(800)
+const manualLight = await page.evaluate(() => ({
+  mode: document.documentElement.dataset.mode,
+  stored: localStorage.getItem('dark'),
+}))
+check(
+  'manual light toggle wins over a dark OS signal across reload',
+  manualLight.mode === 'light' && manualLight.stored === 'false',
+  JSON.stringify(manualLight),
+)
+await page.emulateMedia({ colorScheme: 'light' })
+// (c) preset choice is independent of chrome mode; chrome is preset-stable.
+const lightSnaps = []
+for (const preset of ['cerberus', 'rosepine', 'terminus']) {
+  await chooseViewItem(`action-theme-preset-${preset}`)
+  const s = await splitSnap()
+  lightSnaps.push(s)
+  check(
+    `preset ${preset}: chrome mode stays light, content still renders`,
+    s.theme === preset && s.mode === 'light' && s.svgCount > 0,
+    JSON.stringify({ theme: s.theme, mode: s.mode, svgs: s.svgCount }),
+  )
+}
+check(
+  'chrome surface is preset-stable (same header bg across presets)',
+  lightSnaps.every((s) => s.headerBg === lightSnaps[0].headerBg),
+  lightSnaps.map((s) => `${s.theme}=${s.headerBg}`).join(' '),
+)
+check(
+  'content surface follows the preset (rendered bg varies)',
+  new Set(lightSnaps.map((s) => s.renderedBg)).size > 1,
+  lightSnaps.map((s) => `${s.theme}=${s.renderedBg}`).join(' '),
+)
+// (d) decoupling in light mode: chrome surface differs from content surface.
+for (const s of lightSnaps) {
+  check(
+    `decoupled light surfaces under ${s.theme} (header != rendered)`,
+    s.headerBg !== s.renderedBg,
+    `header=${s.headerBg} rendered=${s.renderedBg}`,
+  )
+}
+// one switch flips chrome AND content together: dark mode re-tints both.
+await chooseViewItem('action-theme-dark-mode')
+const darkSnaps = []
+for (const preset of ['cerberus', 'rosepine', 'terminus']) {
+  await chooseViewItem(`action-theme-preset-${preset}`)
+  const s = await splitSnap()
+  darkSnaps.push(s)
+  check(
+    `preset ${preset}: chrome mode stays dark, content still renders`,
+    s.theme === preset && s.mode === 'dark' && s.svgCount > 0,
+    JSON.stringify({ theme: s.theme, mode: s.mode, svgs: s.svgCount }),
+  )
+}
+check(
+  'dark chrome surface is preset-stable and differs from light chrome',
+  darkSnaps.every((s) => s.headerBg === darkSnaps[0].headerBg) && darkSnaps[0].headerBg !== lightSnaps[0].headerBg,
+  `dark=${darkSnaps[0].headerBg} light=${lightSnaps[0].headerBg}`,
+)
+for (const s of darkSnaps) {
+  check(
+    `decoupled dark surfaces under ${s.theme} (header != rendered)`,
+    s.headerBg !== s.renderedBg,
+    `header=${s.headerBg} rendered=${s.renderedBg}`,
+  )
+}
+// end state matches the pre-split flow (terminus + dark persisted) so the
+// pins below keep their context; OS emulation back to the default signal.
+await page.emulateMedia({ colorScheme: 'light' })
+
 // Menu contract: selection is single-choice and signalled by the checkmark
 // only (a filled row for every checked item read as multi-select).
 await page.locator('[data-testid="menu-view"]').click()
