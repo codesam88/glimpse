@@ -30,8 +30,11 @@
   let error = ''
   let md
   let zoom = 1
-  // review modes
-  let reviewMode = null // null | 'highlight' | 'note'
+  // Review is selection-first: actions read the preview's current selection
+  // (or caret) and apply immediately. Preview mouseup snapshots it because the
+  // toolbar/menu click that invokes the action moves focus off the preview and
+  // drops the live document selection. `{ range, text }` or null.
+  let previewSelection = null
   let statusMessage = ''
   let linkError = null
   let fullscreenDiagramHtml = null
@@ -163,9 +166,11 @@
     const baseDir = currentPath ? dirname(currentPath) : ''
     const h = hashText(source)
     if (h === lastHash && html) return
-    // A re-render replaces every node under #rendered, detaching the block the
-    // preview snapshot points at. Keep the fallback valid for the live DOM only.
+    // A re-render replaces every node under #rendered, detaching the block and
+    // the range the preview snapshots point at. Keep them valid for the live
+    // DOM only.
     previewBlockSnapshot = null
+    previewSelection = null
     const anchor = scrollMode === 'anchor' ? captureAnchor() : null
     userScrolledDuringFill = false
     lastHash = h
@@ -694,6 +699,7 @@
     const prevPath = currentPath
     const finalText = renderOnly ? '```mermaid\n' + source + '\n```' : source
     previewBlockSnapshot = null
+    previewSelection = null
     // A new document root means fresh include reads: drop the session overlay
     // and its hashes/texts so a previous document's edits never leak in.
     // (In Tauri the overlay always mirrors disk, so re-reads are identical;
@@ -962,10 +968,12 @@
     dirty = true
     scheduleAutosave()
     pushUndo({ path: currentPath, prevText: prev, nextText: newText })
-    // The transform just re-rendered the preview, so the snapshotted node is
-    // detached. A later Accept/reject sel with no live selection must ask for
-    // a selection instead of widening the stale block to the end of the file.
+    // The transform just re-rendered the preview, so the snapshotted node and
+    // range are detached. A later Accept/reject sel or marking action with no
+    // live selection must ask for a selection instead of widening the stale
+    // block to the end of the file.
     previewBlockSnapshot = null
+    previewSelection = null
   }
 
   async function setReviewText(newText) {
@@ -1090,7 +1098,6 @@
         return
       }
       const res = await applyIncludeEdit(pending.includePath, live, pending.buildIncludeText(author, trimmed))
-      reviewMode = null
       if (res.ok && pending.blockVLine != null) {
         const anchor = findAnchorForVirtualLine(pending.blockVLine)
         if (anchor && previewEl) {
@@ -1107,7 +1114,6 @@
     const flat = flattenComments(parseCommentTree(newText))
     const nodeIndex = node ? flat.indexOf(node) : -1
     await applyTransformedText(newText)
-    reviewMode = null
     if (nodeIndex >= 0) {
       const criticCards = flatCommentItems.filter((c) => c.kind === 'critic')
       const target = criticCards[nodeIndex]
@@ -1286,19 +1292,142 @@
       text: '',
     }
   }
-  function runReviewAction(kind) {
-    const modeMap = { highlight: 'highlight', strike: 'delete', comment: 'note', insert: 'insert' }
-    const nextMode = modeMap[kind]
-    if (reviewMode === nextMode) { reviewMode = null; return }
-    reviewMode = nextMode
-    if (kind === 'comment' || kind === 'insert') {
-      sidebarOpen = true
-      setSidebarTab('comments')
-      persist('sidebarOpen', true)
+  // Review is selection-first: invoking an action reads the preview's current
+  // selection/caret and applies it immediately. Nothing is armed, so there is
+  // no mode to cancel or to abort on an outside click.
+  function currentPreviewSelection() {
+    if (previewEl) {
+      const sel = window.getSelection()
+      if (sel && sel.rangeCount > 0) {
+        const live = sel.getRangeAt(0)
+        if (previewEl.contains(live.commonAncestorContainer)) return live.cloneRange()
+      }
+    }
+    const snap = previewSelection
+    if (!snap || !previewEl) return null
+    // The snapshot is a range from the last mouseup; a re-render detaches it.
+    if (!previewEl.contains(snap.range.commonAncestorContainer)) return null
+    return snap.range.cloneRange()
+  }
+  function clearPreviewSelection() {
+    previewSelection = null
+    try { window.getSelection().removeAllRanges() } catch (e) {}
+  }
+  function blockForRange(range) {
+    const startNode = range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer
+    const endNode = range.endContainer.nodeType === 3 ? range.endContainer.parentElement : range.endContainer
+    return {
+      startBlock: startNode ? startNode.closest('[data-source-line]') : null,
+      endBlock: endNode ? endNode.closest('[data-source-line]') : null,
     }
   }
-  function cancelReviewMode() {
-    reviewMode = null
+
+  // Highlight/Delete: the current text selection is the target. A collapsed
+  // selection or no selection at all is a hint, never a silent no-op.
+  async function applySelectionMark(kind) {
+    const range = currentPreviewSelection()
+    const selected = range ? range.toString() : ''
+    if (!range || range.collapsed || !selected.trim()) {
+      showStatus('select text in the preview first')
+      return
+    }
+    const { startBlock, endBlock } = blockForRange(range)
+    if (!startBlock || !endBlock) { showStatus('cannot mark this text'); return }
+    if (startBlock !== endBlock) { showStatus('select within one paragraph'); return }
+    const res = await applyBlockEdit(startBlock, (chunk) => {
+      const span = locateSelectionInChunk(chunk, selected)
+      if (!span) { showStatus('selection not found in source'); return null }
+      return chunk.slice(0, span.start) + wrapWithMarkers(chunk.slice(span.start, span.end), kind) + chunk.slice(span.end)
+    })
+    if (res.ok) clearPreviewSelection()
+  }
+
+  // Insert/Comment are click-to-place. The anchor is the caret (for a drag, the
+  // mouseup end of the selection); a pre-existing selection is collapsed and
+  // never consumed. Returns null after showing the hint when there is no
+  // usable anchor — the action never dead-ends silently.
+  function caretAnchor() {
+    const range = currentPreviewSelection()
+    if (range && !range.collapsed) range.collapse(false)
+    const node = range ? (range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer) : null
+    const block = node ? node.closest('[data-source-line]') : null
+    if (!range || !block) {
+      showStatus('click in the preview first')
+      return null
+    }
+    const sc = resolveScopeChunk(block)
+    if (!sc) return null
+    const clickNode = range.startContainer.nodeType === 3 ? range.startContainer : range.startContainer.firstChild
+    const clickOffset = range.startOffset
+    const renderedPrefix = (clickNode && clickNode.textContent) ? clickNode.textContent.slice(0, clickOffset) : ''
+    let pos = -1
+    if (renderedPrefix.trim()) {
+      pos = sc.chunk.indexOf(renderedPrefix)
+      if (pos === -1) pos = sc.chunk.lastIndexOf(renderedPrefix.trim())
+    }
+    if (renderedPrefix.trim() && pos === -1) {
+      showStatus('cannot place comment here')
+      return null
+    }
+    const insertAt = pos === -1 ? sc.chunk.length : pos + renderedPrefix.length
+    clearPreviewSelection()
+    return { sc, insertAt }
+  }
+  function openCommentAtCaret() {
+    const anchor = caretAnchor()
+    if (!anchor) return
+    const { sc, insertAt } = anchor
+    const lastAuthor = (commentItems.flatMap((c) => [c, ...(c.replies || [])]).map((c) => c.author).filter(Boolean).pop()) || localStorage.getItem('commentAuthor') || ''
+    const buildClickNoteOn = (base, author, commentText) => {
+      const authorPrefix = author ? '@' + author + ': ' : ''
+      return base.slice(0, sc.startOff) + sc.chunk.slice(0, insertAt) + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}' + sc.chunk.slice(insertAt) + base.slice(sc.endOff)
+    }
+    sidebarOpen = true
+    setSidebarTab('comments')
+    persist('sidebarOpen', true)
+    commentDialog = {
+      mode: 'add',
+      item: null,
+      pending: {
+        blockLine: sc.blockLine,
+        blockVLine: sc.blockVLine,
+        includePath: sc.incPath,
+        buildText: sc.incPath ? null : (author, commentText) => buildClickNoteOn(text, author, commentText),
+        buildIncludeText: sc.incPath ? (author, commentText) => buildClickNoteOn(includeTexts.get(sc.incPath) ?? sc.base, author, commentText) : null,
+        markerOffsetAbs: sc.startOff + insertAt + 1,
+      },
+      author: lastAuthor,
+      text: '',
+    }
+  }
+  function openInsertAtCaret() {
+    const anchor = caretAnchor()
+    if (!anchor) return
+    const { sc, insertAt } = anchor
+    const buildInsertOn = (base, commentText) => base.slice(0, sc.startOff) + sc.chunk.slice(0, insertAt) + wrapWithMarkers(commentText, 'addition') + sc.chunk.slice(insertAt) + base.slice(sc.endOff)
+    sidebarOpen = true
+    setSidebarTab('comments')
+    persist('sidebarOpen', true)
+    commentDialog = {
+      mode: 'insert',
+      item: null,
+      pending: {
+        blockLine: sc.blockLine,
+        blockVLine: sc.blockVLine,
+        includePath: sc.incPath,
+        buildText: sc.incPath ? null : (_author, commentText) => buildInsertOn(text, commentText),
+        buildIncludeText: sc.incPath ? (_author, commentText) => buildInsertOn(includeTexts.get(sc.incPath) ?? sc.base, commentText) : null,
+        markerOffsetAbs: sc.startOff + insertAt + 1,
+      },
+      author: '',
+      text: '',
+    }
+  }
+  function runReviewAction(kind) {
+    if (kind === 'highlight') return applySelectionMark('highlight')
+    if (kind === 'strike') return applySelectionMark('deletion')
+    if (kind === 'comment') return openCommentAtCaret()
+    if (kind === 'insert') return openInsertAtCaret()
   }
 
   function resolveLocalPath(href) {
@@ -1376,6 +1505,7 @@
     html = ''
     await tick()
     previewBlockSnapshot = null
+    previewSelection = null
     lastHash = ''
     await loadText(text)
     if (anchor) requestAnimationFrame(() => restoreAnchor(anchor))
@@ -1880,200 +2010,21 @@
     }
   }
 
-  async function onPreviewMouseUp() {
+  // Preview pointer up: remember the block (Accept/Reject sel fallback) and the
+  // range itself. Review actions are invoked from the toolbar, menu or a
+  // shortcut, and that click/move drops the live document selection — the
+  // snapshot is the user's last selection inside the preview. A click that
+  // leaves no selection (or one outside the preview) resets it.
+  function onPreviewMouseUp() {
     previewBlockSnapshot = selectedPreviewBlock()
-    if (!reviewMode || !previewEl) return
-    statusMessage = ''
-    clearTimeout(statusTimer)
-    const _sel = window.getSelection()
-    // instrumentation removed
+    if (!previewEl) return
     const sel = window.getSelection()
-    if (!sel || sel.rangeCount === 0) return
+    if (!sel || sel.rangeCount === 0) { previewSelection = null; return }
     const range = sel.getRangeAt(0)
-    if (!previewEl.contains(range.commonAncestorContainer)) return
-
-    const startNode = range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer
-    const endNode = range.endContainer.nodeType === 3 ? range.endContainer.parentElement : range.endContainer
-    const startBlock = startNode ? startNode.closest('[data-source-line]') : null
-    const endBlock = endNode ? endNode.closest('[data-source-line]') : null
-    // instrumentation removed
-
-    if (!startBlock || !endBlock) {
-      showStatus('cannot place comment here')
-      sel.removeAllRanges()
-      return
-    }
-    if (startBlock !== endBlock) {
-      showStatus('select within one paragraph')
-      return
-    }
-    // Transcluded blocks resolve to the included file (owning segment
-    // lookup). .mmd/error regions still refuse — resolveScopeChunk shows the
-    // existing open-that-file message and yields null.
-    const sc = resolveScopeChunk(startBlock)
-    if (!sc) {
-      sel.removeAllRanges()
-      return
-    }
-
-    const selected = sel.toString()
-
-    if (reviewMode === 'highlight') {
-      if (!selected.trim()) { sel.removeAllRanges(); return }
-      const res = await applyBlockEdit(startBlock, (chunk) => {
-        const span = locateSelectionInChunk(chunk, selected)
-        if (!span) { showStatus('selection not found in source'); return null }
-        return chunk.slice(0, span.start) + wrapWithMarkers(chunk.slice(span.start, span.end), 'highlight') + chunk.slice(span.end)
-      })
-      if (res.ok) reviewMode = null
-    } else if (reviewMode === 'delete') {
-      if (!selected.trim()) { sel.removeAllRanges(); return }
-      const res = await applyBlockEdit(startBlock, (chunk) => {
-        const span = locateSelectionInChunk(chunk, selected)
-        if (!span) { showStatus('selection not found in source'); return null }
-        return chunk.slice(0, span.start) + wrapWithMarkers(chunk.slice(span.start, span.end), 'deletion') + chunk.slice(span.end)
-      })
-      if (res.ok) reviewMode = null
-    } else if (reviewMode === 'note') {
-      if (selected.trim()) {
-        // find the raw span within the block chunk (parent or included text)
-        const span = locateSelectionInChunk(sc.chunk, selected)
-        if (!span) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
-        const selectedRaw = sc.chunk.slice(span.start, span.end)
-        const startOff = sc.startOff
-        const chunk = sc.chunk
-        const lastAuthor = (commentItems.flatMap((c) => [c, ...(c.replies || [])]).map((c) => c.author).filter(Boolean).pop()) || localStorage.getItem('commentAuthor') || ''
-        const buildNoteOn = (base, author, commentText) => {
-          const authorPrefix = author ? '@' + author + ': ' : ''
-          const wrapped = wrapWithMarkers(selectedRaw + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}', 'highlight')
-          return base.slice(0, startOff) + chunk.slice(0, span.start) + wrapped + chunk.slice(span.end) + base.slice(startOff + chunk.length)
-        }
-        commentDialog = {
-          mode: 'add',
-          item: null,
-          pending: {
-            blockLine: sc.blockLine,
-            blockVLine: sc.blockVLine,
-            includePath: sc.incPath,
-            buildText: sc.incPath ? null : (author, commentText) => buildNoteOn(text, author, commentText),
-            buildIncludeText: sc.incPath ? (author, commentText) => buildNoteOn(includeTexts.get(sc.incPath) ?? sc.base, author, commentText) : null,
-            markerOffsetAbs: startOff + span.start + 4 + selectedRaw.length,
-          },
-          author: lastAuthor,
-          text: '',
-        }
-      } else {
-        const clickNode = range.startContainer.nodeType === 3 ? range.startContainer : range.startContainer.firstChild
-        const clickOffset = range.startOffset
-        const renderedPrefix = (clickNode && clickNode.textContent) ? clickNode.textContent.slice(0, clickOffset) : ''
-        const startOff = sc.startOff
-        const endOff = sc.endOff
-        const chunk = sc.chunk
-        let pos = -1
-        if (renderedPrefix.trim()) {
-          pos = chunk.indexOf(renderedPrefix)
-          if (pos === -1) pos = chunk.lastIndexOf(renderedPrefix.trim())
-        }
-        if (renderedPrefix.trim() && pos === -1) {
-          showStatus('cannot place comment here')
-          sel.removeAllRanges()
-          return
-        }
-        const insertAt = pos === -1 ? chunk.length : pos + renderedPrefix.length
-        const lastAuthor = (commentItems.flatMap((c) => [c, ...(c.replies || [])]).map((c) => c.author).filter(Boolean).pop()) || localStorage.getItem('commentAuthor') || ''
-        const buildClickNoteOn = (base, author, commentText) => {
-          const authorPrefix = author ? '@' + author + ': ' : ''
-          return base.slice(0, startOff) + chunk.slice(0, insertAt) + ' {>>' + (authorPrefix ? ' ' + authorPrefix : ' ') + commentText + '<<}' + chunk.slice(insertAt) + base.slice(endOff)
-        }
-        commentDialog = {
-          mode: 'add',
-          item: null,
-          pending: {
-            blockLine: sc.blockLine,
-            blockVLine: sc.blockVLine,
-            includePath: sc.incPath,
-            buildText: sc.incPath ? null : (author, commentText) => buildClickNoteOn(text, author, commentText),
-            buildIncludeText: sc.incPath ? (author, commentText) => buildClickNoteOn(includeTexts.get(sc.incPath) ?? sc.base, author, commentText) : null,
-            markerOffsetAbs: startOff + insertAt + 1,
-          },
-          author: lastAuthor,
-          text: '',
-        }
-      }
-      reviewMode = null
-    } else if (reviewMode === 'insert') {
-      if (selected.trim()) {
-        // Insert over a selection is a substitution: strike the selection
-        // through first (the same Delete-mode wrap), then ask for the
-        // replacement, whose addition is placed immediately after the
-        // strikethrough ({--old--}{++new++}). Cancelling the dialog keeps the
-        // already-applied deletion: it is a legitimate CriticMarkup mark and
-        // undo restores the text, so there is nothing half-written to lose.
-        // Span/offset work goes through the scope chunk so included blocks
-        // resolve against the included file, like the note path.
-        const span = locateSelectionInChunk(sc.chunk, selected)
-        if (!span) { showStatus('selection not found in source'); sel.removeAllRanges(); return }
-        const deletion = wrapWithMarkers(sc.chunk.slice(span.start, span.end), 'deletion')
-        const res = await applyBlockEdit(startBlock, (c) => {
-          const inner = locateSelectionInChunk(c, selected)
-          if (!inner) return null
-          return c.slice(0, inner.start) + wrapWithMarkers(c.slice(inner.start, inner.end), 'deletion') + c.slice(inner.end)
-        })
-        if (!res.ok) { sel.removeAllRanges(); return }
-        reviewMode = null
-        // The insertion point is the end of the deletion just written; the
-        // builder reads the live text when the dialog is confirmed, so it
-        // splices into the post-deletion document at that offset.
-        const insertAt = span.start + deletion.length
-        const buildInsertOn = (base, commentText) => base.slice(0, sc.startOff + insertAt) + wrapWithMarkers(commentText, 'addition') + base.slice(sc.startOff + insertAt)
-        commentDialog = {
-          mode: 'insert',
-          item: null,
-          pending: {
-            blockLine: sc.blockLine,
-            blockVLine: sc.blockVLine,
-            includePath: sc.incPath,
-            buildText: sc.incPath ? null : (_author, commentText) => buildInsertOn(text, commentText),
-            buildIncludeText: sc.incPath ? (_author, commentText) => buildInsertOn(includeTexts.get(sc.incPath) ?? sc.base, commentText) : null,
-            markerOffsetAbs: sc.startOff + insertAt + 1,
-          },
-          author: '',
-          text: '',
-        }
-      } else {
-        const clickNode = range.startContainer.nodeType === 3 ? range.startContainer : range.startContainer.firstChild
-        const clickOffset = range.startOffset
-        const renderedPrefix = (clickNode && clickNode.textContent) ? clickNode.textContent.slice(0, clickOffset) : ''
-        const startOff = sc.startOff
-        const endOff = sc.endOff
-        const chunk = sc.chunk
-        let pos = -1
-        if (renderedPrefix.trim()) {
-          pos = chunk.indexOf(renderedPrefix)
-          if (pos === -1) pos = chunk.lastIndexOf(renderedPrefix.trim())
-        }
-        if (renderedPrefix.trim() && pos === -1) { showStatus('cannot place comment here'); sel.removeAllRanges(); return }
-        const insertAt = pos === -1 ? chunk.length : pos + renderedPrefix.length
-        const buildInsertOn = (base, commentText) => base.slice(0, startOff) + chunk.slice(0, insertAt) + wrapWithMarkers(commentText, 'addition') + chunk.slice(insertAt) + base.slice(endOff)
-        commentDialog = {
-          mode: 'insert',
-          item: null,
-          pending: {
-            blockLine: sc.blockLine,
-            blockVLine: sc.blockVLine,
-            includePath: sc.incPath,
-            buildText: sc.incPath ? null : (_author, commentText) => buildInsertOn(text, commentText),
-            buildIncludeText: sc.incPath ? (_author, commentText) => buildInsertOn(includeTexts.get(sc.incPath) ?? sc.base, commentText) : null,
-            markerOffsetAbs: startOff + insertAt + 1,
-          },
-          author: '',
-          text: '',
-        }
-        reviewMode = null
-      }
-    }
-    try { sel.removeAllRanges() } catch (e) {}
+    if (!previewEl.contains(range.commonAncestorContainer)) { previewSelection = null; return }
+    previewSelection = { range: range.cloneRange(), text: sel.toString() }
   }
+
   function showStatus(msg) {
     statusMessage = msg
     clearTimeout(statusTimer)
@@ -2545,9 +2496,6 @@
       e.preventDefault()
       saveFile()
     }
-    if (e.key === 'Escape' && reviewMode) {
-      cancelReviewMode()
-    }
     if (e.key === 'Escape' && fullscreenDiagramHtml) {
       closeDiagramFullscreen()
     }
@@ -2558,18 +2506,6 @@
       cancelCommentDialog()
     }
   }
-  function onGlobalClick(e) {
-    if (reviewMode) {
-      const t = e.target
-      const inPreview = !!(t && typeof t.closest === 'function' && t.closest('.preview-scroll'))
-      const onMarkupBtn = !!(t && typeof t.closest === 'function' && t.closest('[data-testid^="action-review."]'))
-      const onMenuTrigger = !!(t && typeof t.closest === 'function' && t.closest('[data-testid^="menu-"]'))
-      const onBadge = !!(t && typeof t.closest === 'function' && t.closest('.mode-badge'))
-      const inDialog = !!(t && typeof t.closest === 'function' && t.closest('.dialog-backdrop, [role="dialog"]'))
-      if (!inPreview && !onMarkupBtn && !onMenuTrigger && !onBadge && !inDialog) cancelReviewMode()
-    }
-  }
-
   onDestroy(() => {
     stopOsTracking()
     if (resizeObserver) { try { resizeObserver.disconnect() } catch {} }
@@ -2583,7 +2519,7 @@
   })
 </script>
 
-<svelte:window on:keydown={onKeyDown} on:click={onGlobalClick} />
+<svelte:window on:keydown={onKeyDown} />
 
 <label class="file-label" style="display:none">
   Open .md <input type="file" accept=".md,.markdown,.txt" on:change={onFile} />
@@ -2646,10 +2582,10 @@
       { id: 'review.undo', label: 'Undo', icon: 'undo', shortcut: getAction('review.undo').shortcut, run: () => registryRunAction('review.undo') },
       { id: 'review.redo', label: 'Redo', icon: 'redo', shortcut: getAction('review.redo').shortcut, run: () => registryRunAction('review.redo') },
       { separator: true },
-      { id: 'review.insert', label: 'Insert', icon: 'plus', shortcut: getAction('review.insert').shortcut, checked: reviewMode === 'insert', run: () => registryRunAction('review.insert') },
-      { id: 'review.strike', label: 'Strike', icon: 'format-strike', shortcut: getAction('review.strike').shortcut, checked: reviewMode === 'delete', run: () => registryRunAction('review.strike') },
-      { id: 'review.highlight', label: 'Highlight', icon: 'format-highlight', shortcut: getAction('review.highlight').shortcut, checked: reviewMode === 'highlight', run: () => registryRunAction('review.highlight') },
-      { id: 'review.comment', label: 'Comment', icon: 'comment', shortcut: getAction('review.comment').shortcut, checked: reviewMode === 'note', run: () => registryRunAction('review.comment') },
+      { id: 'review.insert', label: 'Insert', icon: 'plus', shortcut: getAction('review.insert').shortcut, run: () => registryRunAction('review.insert') },
+      { id: 'review.strike', label: 'Strike', icon: 'format-strike', shortcut: getAction('review.strike').shortcut, run: () => registryRunAction('review.strike') },
+      { id: 'review.highlight', label: 'Highlight', icon: 'format-highlight', shortcut: getAction('review.highlight').shortcut, run: () => registryRunAction('review.highlight') },
+      { id: 'review.comment', label: 'Comment', icon: 'comment', shortcut: getAction('review.comment').shortcut, run: () => registryRunAction('review.comment') },
       { separator: true },
       { id: 'review.acceptSel', label: 'Accept sel', icon: 'plus', shortcut: getAction('review.acceptSel').shortcut, run: () => registryRunAction('review.acceptSel') },
       { id: 'review.rejectSel', label: 'Reject sel', icon: 'format-strike', shortcut: getAction('review.rejectSel').shortcut, run: () => registryRunAction('review.rejectSel') },
@@ -2713,12 +2649,6 @@
     {#if statusMessage}
       <span class="status">{statusMessage}</span>
     {/if}
-    {#if reviewMode}
-      <span class="mode-badge preset-filled-primary-500 rounded-full px-2.5 py-1 text-sm" role="status">
-        {reviewMode === 'highlight' ? 'Highlight mode — select text in preview' : reviewMode === 'delete' ? 'Delete mode — select text in preview' : 'Note mode — click or select text'}
-        <button on:click={cancelReviewMode} data-tip="Cancel (Esc)" aria-label="Cancel (Esc)">✕</button>
-      </span>
-    {/if}
   </div>
 
   <!-- Right hotbar: review, separator, zoom stepper, sidebar toggle. -->
@@ -2726,36 +2656,33 @@
     <div class="toolbar-review">
       <button
         class="icon-btn btn btn-icon preset-tonal"
-        class:active={reviewMode === 'highlight'}
         data-testid="action-review.highlight"
-        data-tip="Highlight mode (Ctrl+H)"
-        aria-label="Highlight mode (Ctrl+H)"
+        data-tip={`Highlight selection (${getAction('review.highlight').shortcut?.join(' / ')})`}
+        aria-label={`Highlight selection (${getAction('review.highlight').shortcut?.join(' / ')})`}
         on:click={() => registryRunAction('review.highlight')}
       ><Icon name="format-highlight" size={18} /></button>
 
       <button
         class="icon-btn btn btn-icon preset-tonal"
-        class:active={reviewMode === 'delete'}
         data-testid="action-review.strike"
-        data-tip="Delete mode (Ctrl+D)"
-        aria-label="Delete mode (Ctrl+D)"
+        data-tip={`Delete selection (${getAction('review.strike').shortcut?.join(' / ')})`}
+        aria-label={`Delete selection (${getAction('review.strike').shortcut?.join(' / ')})`}
         on:click={() => registryRunAction('review.strike')}
       ><Icon name="format-strike" size={18} /></button>
 
       <button
         class="icon-btn btn btn-icon preset-tonal"
         data-testid="action-review.insert"
-        data-tip="Insert markup (select text in preview)"
-        aria-label="Insert markup (select text in preview)"
+        data-tip={`Insert at cursor (${getAction('review.insert').shortcut?.join(' / ')})`}
+        aria-label={`Insert at cursor (${getAction('review.insert').shortcut?.join(' / ')})`}
         on:click={() => registryRunAction('review.insert')}
       ><Icon name="plus" size={18} /></button>
 
       <button
         class="icon-btn btn btn-icon preset-tonal"
-        class:active={reviewMode === 'note'}
         data-testid="action-review.comment"
-        data-tip="Comment mode (Ctrl+N)"
-        aria-label="Comment mode (Ctrl+N)"
+        data-tip={`Comment at cursor (${getAction('review.comment').shortcut?.join(' / ')})`}
+        aria-label={`Comment at cursor (${getAction('review.comment').shortcut?.join(' / ')})`}
         on:click={() => registryRunAction('review.comment')}
       ><Icon name="comment" size={18} /></button>
     </div>
@@ -2816,7 +2743,7 @@
 
 <div class="viewer">
   <div class="pane preview-pane">
-    <div class="preview-scroll" bind:this={previewEl} on:scroll={handlePreviewScroll} on:mouseup={onPreviewMouseUp} on:click={handlePreviewClick} class:review-mode={!!reviewMode}>
+    <div class="preview-scroll" bind:this={previewEl} on:scroll={handlePreviewScroll} on:mouseup={onPreviewMouseUp} on:click={handlePreviewClick}>
       <article id="rendered" class="rendered">
         {@html html}
       </article>
@@ -3028,7 +2955,6 @@
   .app-content { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 1rem 1rem; overflow: auto; }
   .toolbar button { height: 32px; padding: 0 0.35rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 0.85rem; line-height: 1; box-sizing: border-box; }
   .toolbar button:hover { filter: brightness(0.97); }
-  .toolbar button.active { outline: 2px solid var(--color-primary-500); }
   .toolbar button :global(svg) { display: block; }
   .toolbar button:disabled { opacity: 0.45; cursor: not-allowed; }
   .toolbar-start { display: inline-flex; align-items: center; gap: 0.15rem; flex-shrink: 0; }
@@ -3036,7 +2962,6 @@
   .toolbar-end { display: inline-flex; align-items: center; gap: 0.4rem; flex-shrink: 0; }
   .toolbar-review { display: inline-flex; align-items: center; gap: 0.15rem; flex-shrink: 0; }
   .toolbar-sep { width: 1px; height: 1.25rem; background: var(--chrome-border); flex-shrink: 0; }
-  .mode-badge { display: inline-flex; align-items: center; gap: 0.4rem; }
   /* CSS-only tooltips: the toolbar used native title attributes, whose
      WebKitGTK tooltip windows left stale frames behind when the pointer
      crossed them. data-tip + ::after renders inside the page and vanishes on
@@ -3081,8 +3006,7 @@
      left-align it under the start of the path. */
   .toolbar-mid .path { position: static; }
   .toolbar-mid .path[data-tip]::after { left: 0; transform: none; }
-  .mode-badge button { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 0.2rem; height: auto; }
-  .preview-scroll.review-mode { cursor: text; }
+  .preview-scroll { cursor: text; }
   :global(.diagram-placeholder) { position: relative; }
   :global(.diagram-controls) { position: absolute; top: 0.4rem; right: 0.4rem; display: flex; gap: 0.25rem; opacity: 0; transition: opacity 0.15s; z-index: 5; }
   :global(.diagram-placeholder:hover .diagram-controls),

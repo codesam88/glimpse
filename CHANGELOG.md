@@ -15,7 +15,7 @@ All notable changes to Glimpse. Format based on
 - **Reader, not an editor** — the CodeMirror editor pane and split view are
   gone; Glimpse is a reader with Acrobat-style review. Markup is made on the
   rendered view and written back to the source file; autosave, conflict
-  protection, and all four preview marking modes are unchanged.
+  protection and the four review actions are unchanged.
 - **Toolbar tooltips leave no stale box** — the quickbar used native `title`
   tooltips, whose WebKitGTK windows left dark frames behind. All quickbar
   controls now share one CSS-only tooltip (`data-tip`, no JS, no new deps)
@@ -75,6 +75,16 @@ All notable changes to Glimpse. Format based on
 
 ### Changed
 
+- **Selection-first review** — Highlight and Delete act on the current preview
+  selection as soon as the button, Review menu item or shortcut (`Ctrl+H` /
+  `Ctrl+D`) is used. Insert (`Ctrl+I`) and Comment (`Ctrl+N`) are click-to-place:
+  the caret in the preview anchors the dialog, and a pre-existing selection is
+  collapsed rather than wrapped (selecting text and inserting no longer strikes
+  it through as a substitution). The four armed modes, the toolbar mode badge,
+  abort-on-outside-click and Escape-cancels-mode are gone: the preview is always
+  selectable and Escape only closes dialogs and menus. With no selection, or no
+  caret in the preview, the action says what it needs in the status line instead
+  of dead-ending silently.
 - **Removed global diagrams toggle** — the View-menu "Diagrams: on/off" master
   switch is gone; per-type toggles (Mermaid, PlantUML, Graphviz/DOT,
   WaveDrom, Nomnoml) remain and always render when enabled. View menu items

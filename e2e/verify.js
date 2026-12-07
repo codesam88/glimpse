@@ -908,75 +908,168 @@ check('nested: parent excerpt excludes inner reply', parentText.includes('out') 
 const replyCards = page.locator('.comment-card.reply').filter({ hasText: 'inner reply' })
 check('nested: reply card exists', await replyCards.count() > 0, '')
 
-// Context routing, preview case: clicking the rendered view keeps the mode
-// engaged so the next selection applies it.
-await page.locator('#rendered').click({ position: { x: 5, y: 5 } })
-const cursorRest = await page.locator('.preview-scroll').evaluate((el) => getComputedStyle(el).cursor)
-await page.locator('[data-testid="action-review.highlight"]').click()
-await page.waitForSelector('.mode-badge', { timeout: 5000 })
-const previewBadgeShown = await page.locator('.mode-badge').isVisible().catch(() => false)
-check('preview highlight mode badge shown', previewBadgeShown, `visible=${previewBadgeShown}`)
-// All review modes work on text selections, so the preview shows the text
-// I-beam (not the crosshair) while one is engaged.
-const cursorReview = await page.locator('.preview-scroll').evaluate((el) => getComputedStyle(el).cursor)
-check('review mode cursor is the text I-beam', cursorReview === 'text', `cursor=${cursorReview} rest=${cursorRest}`)
-// select "gamma" in preview
-await page.evaluate(() => {
-  const root = document.querySelector('#rendered')
-  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  let node
-  while ((node = tw.nextNode())) {
-    const idx = node.textContent.indexOf('gamma')
-    if (idx >= 0) {
-      const r = document.createRange()
-      r.setStart(node, idx)
-      r.setEnd(node, idx + 5)
-      const sel = window.getSelection()
-      sel.removeAllRanges()
-      sel.addRange(r)
-      break
+// ── Review is selection-first: there is no armed mode ──────────────────────
+// Highlight/Delete act on the current preview selection the moment they are
+// invoked; Insert/Comment open their dialog at the click/caret anchor. No
+// mode state exists, so no badge can ever appear.
+const reviewSource = async () => (await page.evaluate(() => window.getSourceText())) || ''
+const previewMouseUp = () => page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+const previewCursor = () => page.locator('.preview-scroll').evaluate((el) => getComputedStyle(el).cursor)
+const modeBadgeCount = () => page.locator('.mode-badge').count()
+const reviewDialogVisible = () => page.locator('[data-testid="comment-dialog"]').isVisible().catch(() => false)
+// A dialog that fails to open must report, not abort the run: the assertions
+// below stay independent and the red/green evidence survives.
+const waitReviewDialog = () =>
+  page.locator('[data-testid="comment-dialog"]').waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)
+const fillAndConfirmReviewDialog = async (text) => {
+  if (!(await reviewDialogVisible())) return false
+  await page.locator('[data-testid="comment-dialog"] .comment-text-input').first().fill(text)
+  await page.locator('[data-testid="comment-dialog-ok"]').click()
+  return true
+}
+const statusText = async () =>
+  (await page.locator('.status').count()) > 0 ? ((await page.locator('.status').first().textContent()) || '') : ''
+const loadReviewDoc = async (path) => {
+  await page.locator('input[type=file]').setInputFiles(path)
+  await page.waitForSelector('#rendered', { timeout: 15000 })
+  await page.waitForTimeout(800)
+}
+// Select `needle` (or place a collapsed caret at its end) in the rendered
+// view, then send the mouseup a real pointer gesture would send: the snapshot
+// is what survives the toolbar/menu click that moves focus off the preview.
+const selectPreviewText = (needle) =>
+  page.evaluate((needle) => {
+    const root = document.querySelector('#rendered')
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = tw.nextNode())) {
+      const idx = node.textContent.indexOf(needle)
+      if (idx >= 0) {
+        const r = document.createRange()
+        r.setStart(node, idx)
+        r.setEnd(node, idx + needle.length)
+        const s = window.getSelection()
+        s.removeAllRanges()
+        s.addRange(r)
+        return true
+      }
     }
-  }
-})
-await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
-await page.waitForTimeout(2000)
-const markCount = await page.locator('#rendered mark').count()
-const badgeGone = !(await page.locator('.mode-badge').isVisible().catch(() => false))
-check('preview highlight apply creates mark and clears mode', markCount > 0 && badgeGone, `marks=${markCount} badgeGone=${badgeGone}`)
+    return false
+  }, needle)
+const caretAfterPreviewText = (needle) =>
+  page.evaluate((needle) => {
+    const root = document.querySelector('#rendered')
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = tw.nextNode())) {
+      const idx = node.textContent.indexOf(needle)
+      if (idx >= 0) {
+        const r = document.createRange()
+        r.setStart(node, idx + needle.length)
+        r.collapse(true)
+        const s = window.getSelection()
+        s.removeAllRanges()
+        s.addRange(r)
+        return true
+      }
+    }
+    return false
+  }, needle)
 
-// Abort: engage highlight mode via icon, then click outside preview -> badge disappears.
+await page.locator('#rendered').click({ position: { x: 5, y: 5 } })
+check('preview always shows the text I-beam (nothing arms the cursor)', (await previewCursor()) === 'text', `cursor=${await previewCursor()}`)
+check('no mode badge exists in the DOM', (await modeBadgeCount()) === 0, `count=${await modeBadgeCount()}`)
+
+// (a) Select, then click Highlight: applied immediately, no badge at any point.
+const hlPicked = await selectPreviewText('gamma')
+await previewMouseUp()
+const hlBeforeClick = await reviewSource()
 await page.locator('[data-testid="action-review.highlight"]').click()
-await page.waitForSelector('.mode-badge', { timeout: 5000 })
-await page.locator('[data-testid="sidebar"]').click({ position: { x: 5, y: 5 } }).catch(() => {})
-await page.waitForTimeout(300)
-const aborted = !(await page.locator('.mode-badge').isVisible().catch(() => false))
-check('highlight mode aborts on outside click', aborted, `aborted=${aborted}`)
-const cursorAfterAbort = await page.locator('.preview-scroll').evaluate((el) => getComputedStyle(el).cursor)
+await page.waitForTimeout(1500)
+const hlSource = await reviewSource()
+const hlMark = await page.evaluate(() =>
+  [...document.querySelectorAll('#rendered mark')].some((el) => (el.textContent || '').includes('gamma')),
+)
 check(
-  'cursor returns to the default outside review mode',
-  cursorAfterAbort === cursorRest && cursorRest !== 'text',
-  `rest=${cursorRest} afterAbort=${cursorAfterAbort}`,
+  'Highlight button applies to the current preview selection immediately',
+  hlPicked && hlBeforeClick.includes('alpha beta gamma') && hlSource.includes('{==gamma==}') && hlMark,
+  `picked=${hlPicked} source=${JSON.stringify(hlSource)}`,
+)
+check('applying Highlight never shows a badge', (await modeBadgeCount()) === 0, `count=${await modeBadgeCount()}`)
+
+// (a2) Select, then click Delete: same selection-first contract.
+const delPicked = await selectPreviewText('beta')
+await previewMouseUp()
+await page.locator('[data-testid="action-review.strike"]').click()
+await page.waitForTimeout(1500)
+const delSource = await reviewSource()
+check(
+  'Delete button applies to the current preview selection immediately',
+  delPicked && delSource.includes('{--beta--}') && !delSource.includes('{--alpha--}'),
+  `picked=${delPicked} source=${JSON.stringify(delSource)}`,
 )
 
-// Insert via dialog.
-await page.locator('[data-testid="action-review.insert"]').click()
-await page.waitForTimeout(200)
-await page.locator('#rendered p').first().click()
+// (c) No selection: the action hints instead of dead-ending, and nothing is
+// written (no dialog, no badge, source untouched).
+await page.evaluate(() => window.getSelection().removeAllRanges())
+await previewMouseUp()
+const noSelBefore = await reviewSource()
+await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(300)
-const insertDialogVisible = await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)
-check('insert mode opens dialog', insertDialogVisible, '')
-const ta = page.locator('.comment-text-input').first()
-await ta.fill('new idea')
-await page.locator('[data-testid="comment-dialog-ok"]').click()
-await page.waitForTimeout(1000)
-const insertDlgSource = (await page.evaluate(() => window.getSourceText())) || ''
-check('insert dialog writes braced source {++new idea++}', insertDlgSource.includes('{++new idea++}'), JSON.stringify(insertDlgSource))
+const noSelStatus = await statusText()
+check(
+  'Highlight with no preview selection shows the status hint and writes nothing',
+  /select text in the preview first/.test(noSelStatus) &&
+    (await reviewSource()) === noSelBefore &&
+    !(await reviewDialogVisible()) &&
+    (await modeBadgeCount()) === 0,
+  `status=${JSON.stringify(noSelStatus)}`,
+)
+await page.locator('[data-testid="action-review.strike"]').click()
+await page.waitForTimeout(300)
+check(
+  'Delete with no preview selection shows the status hint and writes nothing',
+  /select text in the preview first/.test(await statusText()) && (await reviewSource()) === noSelBefore,
+  `status=${JSON.stringify(await statusText())}`,
+)
+
+// (d) Insert is click-to-place: a caret in the preview anchors the dialog and
+// the confirmed addition lands exactly there. No selection is involved.
+const insertCaretPath = _join(reviewDir, 'insert-caret.md')
+_ws(insertCaretPath, '# Insert caret\n\nalpha beta gamma\n')
+await loadReviewDoc(insertCaretPath)
+const insertCaretPlaced = await caretAfterPreviewText('beta')
+await previewMouseUp()
+await page.locator('[data-testid="action-review.insert"]').click()
+const insertCaretDlg = await waitReviewDialog()
+check(
+  'Insert with a caret opens the dialog at the click point',
+  insertCaretPlaced && insertCaretDlg,
+  `caret=${insertCaretPlaced} dialog=${insertCaretDlg}`,
+)
+check(
+  'Insert consumes no text: the source is untouched while the dialog is open',
+  (await reviewSource()) === '# Insert caret\n\nalpha beta gamma\n',
+  JSON.stringify(await reviewSource()),
+)
+await fillAndConfirmReviewDialog('new idea')
+await page.waitForTimeout(1200)
+const insertCaretSource = await reviewSource()
+check(
+  'Insert dialog writes {++…++} at the click point',
+  insertCaretSource === '# Insert caret\n\nalpha beta{++new idea++} gamma\n',
+  JSON.stringify(insertCaretSource),
+)
+check('insert never shows a badge', (await modeBadgeCount()) === 0, `count=${await modeBadgeCount()}`)
 const insertDlgIns = await page.locator('#rendered ins').filter({ hasText: 'new idea' }).count()
 check('insert dialog renders <ins>new idea</ins>', insertDlgIns > 0, `ins=${insertDlgIns}`)
 await page.locator('[data-testid="menu-review"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
 await page.locator('[data-testid="action-review.acceptAll"]').click()
 await page.waitForTimeout(800)
+// A menu/dialog left over by a failed step must not swallow later clicks.
+await page.keyboard.press('Escape').catch(() => {})
+await page.waitForTimeout(150)
 const insertDlgAccepted = (await page.locator('#rendered').textContent()) || ''
 const insertDlgInsAfter = await page.locator('#rendered ins').count()
 check(
@@ -985,14 +1078,46 @@ check(
   `ins=${insertDlgInsAfter} text=${JSON.stringify(insertDlgAccepted.slice(0, 90))}`,
 )
 
-// Comment dialog flow (author pre-fill/persist, cancel, reply) — reuse note mode.
+// (e) Insert never wraps a selection: a pre-existing selection is collapsed
+// and the addition goes in at the click point (no strike-through
+// substitution, no {--old--}{++new++} pair).
+const insertSelPath = _join(reviewDir, 'insert-sel.md')
+_ws(insertSelPath, '# Insert sel\n\nalpha beta gamma\n')
+await loadReviewDoc(insertSelPath)
+const insertSelPicked = await selectPreviewText('beta')
+await previewMouseUp()
+await page.locator('[data-testid="action-review.insert"]').click()
+const insertSelDlg = await waitReviewDialog()
+const insertSelLive = await page.evaluate(() => window.getSelection().toString())
+check(
+  'Insert collapses a pre-existing selection instead of consuming it',
+  insertSelPicked && insertSelDlg && !insertSelLive.includes('beta') && (await reviewSource()) === '# Insert sel\n\nalpha beta gamma\n',
+  `picked=${insertSelPicked} dialog=${insertSelDlg} live=${JSON.stringify(insertSelLive)}`,
+)
+await fillAndConfirmReviewDialog('gamma')
+await page.waitForTimeout(1200)
+const insertSelSource = await reviewSource()
+const insertSelDel = await page.locator('#rendered del').count()
+check(
+  'Insert with a selection inserts at the click point, not around the selection',
+  insertSelSource === '# Insert sel\n\nalpha beta{++gamma++} gamma\n' &&
+    !insertSelSource.includes('{--') &&
+    !insertSelSource.includes('{++beta++}') &&
+    insertSelDel === 0,
+  JSON.stringify(insertSelSource),
+)
+
+// (f) Comment is click-to-place: the caret anchors a chip, a pre-existing
+// selection is collapsed rather than wrapped. Author pre-fill/persist, dialog
+// focus and the Tab trap are unchanged.
+await loadReviewDoc(reviewPath)
+const commentCaret = await caretAfterPreviewText('gamma')
+await previewMouseUp()
 await page.locator('[data-testid="action-review.comment"]').click()
-await page.waitForTimeout(200)
-await page.locator('#rendered p').first().click()
 await page.waitForTimeout(400)
 const ed = await page.locator('.comment-card.editing').count()
 const addDialogOpen = await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)
-check('comment mode opens the shared dialog', addDialogOpen, `inlineEditing=${ed} dialog=${addDialogOpen}`)
+check('Comment opens the shared dialog at the click point', commentCaret && addDialogOpen, `caret=${commentCaret} inlineEditing=${ed} dialog=${addDialogOpen}`)
 // if dialog
 if (addDialogOpen) {
   const dialog = page.locator('[data-testid="comment-dialog"]')
@@ -1031,6 +1156,116 @@ const helloCard = await page.locator('.comment-card').filter({ hasText: 'hello' 
 check('comment dialog saves "hello"', helloCard > 0, `${helloCard}`)
 const helloActive = await page.locator('.comment-card').filter({ hasText: 'hello' }).evaluateAll((els) => els.some((e) => e.classList.contains('active')))
 check('comment dialog focuses new card', helloActive, '')
+const helloSource = await reviewSource()
+check(
+  'comment chip lands at the click anchor (after the caret, nothing wrapped)',
+  /alpha beta gamma \{>>[^<]*hello<<\}/.test(helloSource) && !helloSource.includes('{==gamma'),
+  JSON.stringify(helloSource),
+)
+
+// (g) Keyboard shortcuts run the same selection-first actions: Ctrl+H/Ctrl+D
+// act on the selection, Ctrl+I/Ctrl+N open their dialog at the caret.
+const keysPath = _join(reviewDir, 'review-keys.md')
+_ws(keysPath, '# Keys\n\nalpha beta gamma\n\ndelta epsilon\n')
+await loadReviewDoc(keysPath)
+const keyHlPicked = await selectPreviewText('gamma')
+await previewMouseUp()
+await page.keyboard.press('Control+h')
+await page.waitForTimeout(1500)
+const keyHlSource = await reviewSource()
+check(
+  'Ctrl+H highlights the current preview selection',
+  keyHlPicked && keyHlSource.includes('{==gamma==}') && (await modeBadgeCount()) === 0,
+  JSON.stringify(keyHlSource),
+)
+const keyDelPicked = await selectPreviewText('epsilon')
+await previewMouseUp()
+await page.keyboard.press('Control+d')
+await page.waitForTimeout(1500)
+const keyDelSource = await reviewSource()
+check(
+  'Ctrl+D deletes the current preview selection',
+  keyDelPicked && keyDelSource.includes('{--epsilon--}'),
+  JSON.stringify(keyDelSource),
+)
+// Ctrl+H / Ctrl+D with nothing selected hint exactly like the buttons.
+await page.evaluate(() => window.getSelection().removeAllRanges())
+await previewMouseUp()
+const keyNoSelSource = await reviewSource()
+await page.keyboard.press('Control+h')
+await page.waitForTimeout(300)
+const keyNoSelStatus = await statusText()
+check(
+  'Ctrl+H with no selection shows the status hint',
+  /select text in the preview first/.test(keyNoSelStatus) && (await reviewSource()) === keyNoSelSource,
+  `status=${JSON.stringify(keyNoSelStatus)}`,
+)
+await page.keyboard.press('Control+d')
+await page.waitForTimeout(300)
+const keyNoDelStatus = await statusText()
+check(
+  'Ctrl+D with no selection shows the status hint',
+  /select text in the preview first/.test(keyNoDelStatus) && (await reviewSource()) === keyNoSelSource,
+  `status=${JSON.stringify(keyNoDelStatus)}`,
+)
+const keyInsertCaret = await caretAfterPreviewText('beta')
+await previewMouseUp()
+await page.keyboard.press('Control+i')
+const keyInsertDlg = await waitReviewDialog()
+check('Ctrl+I opens the insert dialog at the caret', keyInsertCaret && keyInsertDlg, `caret=${keyInsertCaret} dialog=${keyInsertDlg}`)
+await fillAndConfirmReviewDialog('added')
+await page.waitForTimeout(1200)
+const keyInsertSource = await reviewSource()
+check(
+  'Ctrl+I writes {++added++} at the caret',
+  keyInsertSource.includes('alpha beta{++added++} {==gamma==}'),
+  JSON.stringify(keyInsertSource),
+)
+const keyCommentCaret = await caretAfterPreviewText('delta')
+await previewMouseUp()
+await page.keyboard.press('Control+n')
+const keyCommentDlg = await waitReviewDialog()
+check('Ctrl+N opens the comment dialog at the caret', keyCommentCaret && keyCommentDlg, `caret=${keyCommentCaret} dialog=${keyCommentDlg}`)
+await fillAndConfirmReviewDialog('keynote')
+await page.waitForTimeout(1200)
+const keyCommentSource = await reviewSource()
+check(
+  'Ctrl+N writes the comment chip at the caret',
+  /delta \{>>[^<]*keynote<<\} \{--epsilon--\}/.test(keyCommentSource),
+  JSON.stringify(keyCommentSource),
+)
+
+// (h) Escape with nothing open is a no-op: there is no mode to cancel.
+const escSource = await reviewSource()
+await page.keyboard.press('Escape')
+await page.waitForTimeout(300)
+check(
+  'Escape with nothing open changes nothing (no mode to cancel)',
+  (await reviewSource()) === escSource && !(await reviewDialogVisible()) && (await modeBadgeCount()) === 0,
+  JSON.stringify(await reviewSource()),
+)
+
+// Insert/Comment with no usable anchor hint instead of dead-ending silently.
+const anchorlessPath = _join(reviewDir, 'anchorless.md')
+_ws(anchorlessPath, '# Anchorless\n\nalpha beta gamma\n')
+await loadReviewDoc(anchorlessPath)
+await page.locator('[data-testid="action-review.insert"]').click()
+await page.waitForTimeout(300)
+const noAnchorInsertStatus = await statusText()
+check(
+  'Insert with no caret in the preview shows the click hint',
+  /click in the preview first/.test(noAnchorInsertStatus) && !(await reviewDialogVisible()),
+  `status=${JSON.stringify(noAnchorInsertStatus)}`,
+)
+await page.locator('[data-testid="action-review.comment"]').click()
+await page.waitForTimeout(300)
+const noAnchorCommentStatus = await statusText()
+check(
+  'Comment with no caret in the preview shows the click hint',
+  /click in the preview first/.test(noAnchorCommentStatus) && !(await reviewDialogVisible()),
+  `status=${JSON.stringify(noAnchorCommentStatus)}`,
+)
+
 
 // Editing an existing comment uses the same dialog (one component, one
 // source-mapping path). Load a fresh fixture so earlier accept-all writes do
@@ -1209,73 +1444,48 @@ await page.waitForTimeout(800)
 await page.locator('[data-testid="tab-comments"]').click().catch(() => {})
 await page.waitForTimeout(200)
 
-// toggle check
-await page.locator('[data-testid="action-review.highlight"]').click()
-await page.waitForTimeout(200)
-const badgeOn = await page.locator('.mode-badge').isVisible().catch(() => false)
-await page.locator('[data-testid="action-review.highlight"]').click()
-await page.waitForTimeout(200)
-const badgeOff = !(await page.locator('.mode-badge').isVisible().catch(() => false))
-check('highlight icon toggles badge on/off', badgeOn && badgeOff, `on=${badgeOn} off=${badgeOff}`)
-
-// menu check
+// (b) Review menu items are plain actions: nothing is ever checked, and the
+// menu item applies to the selection that was live when it was invoked.
 await page.locator('[data-testid="menu-review"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
 const popover = page.locator('.menu-popover').first()
 const labels = await popover.evaluate((el) => [...el.querySelectorAll('.menu-item-label')].map((n) => n.textContent.trim()))
 check('review menu shows Insert/Strike/Highlight/Comment', labels.includes('Insert') && labels.includes('Strike') && labels.includes('Highlight') && labels.includes('Comment'), labels.join(', '))
-// checked state while a mode engaged
-await page.keyboard.press('Escape')
-await page.locator('[data-testid="action-review.highlight"]').click()
-await page.waitForTimeout(200)
-await page.locator('[data-testid="menu-review"]').click()
-await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
-const checkedCount = await page.evaluate(() => [...document.querySelectorAll('.menu-popover [data-checked="true"]')].length)
-check('review menu checked state while mode engaged', checkedCount >= 1, `${checkedCount}`)
-await page.keyboard.press('Escape')
-await page.waitForTimeout(200)
-await page.locator('[data-testid="action-review.highlight"]').click() // turn off
-await page.waitForTimeout(200)
+const markingItems = await page.evaluate(() => {
+  const ids = ['review.insert', 'review.strike', 'review.highlight', 'review.comment']
+  const found = ids.filter((id) => !!document.querySelector(`.menu-popover [data-testid="action-${id}"]`))
+  const checked = ids.filter((id) => {
+    const el = document.querySelector(`.menu-popover [data-testid="action-${id}"]`)
+    return !!el && (el.getAttribute('data-checked') === 'true' || el.getAttribute('data-state') === 'checked')
+  })
+  return { found: found.length, checked: checked.length }
+})
+check(
+  'review marking items are plain actions (all four present, none checked)',
+  markingItems.found === 4 && markingItems.checked === 0,
+  JSON.stringify(markingItems),
+)
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
 
-// Menu-driven preview marking: the rendered view is the only marking surface,
-// so Review > Highlight must enter preview mode and a preview selection must
-// write CriticMarkup to the source (no editor, no dead-end).
+// (g) A menu item runs the same selection-first action as the button: the
+// preview selection survives the trigger click through the snapshot.
+const menuPicked = await selectPreviewText('delta')
+await previewMouseUp()
 await page.locator('[data-testid="menu-review"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
 await page.locator('.menu-popover [data-testid="action-review.highlight"]').click()
-await page.waitForTimeout(300)
-const badgeFromMenu = await page.locator('.mode-badge').isVisible().catch(() => false)
-check('Review menu enters preview marking mode', badgeFromMenu, `badge=${badgeFromMenu}`)
-await page.evaluate(() => {
-  const root = document.querySelector('#rendered')
-  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  let node
-  while ((node = tw.nextNode())) {
-    const idx = node.textContent.indexOf('delta')
-    if (idx >= 0) {
-      const r = document.createRange()
-      r.setStart(node, idx)
-      r.setEnd(node, idx + 5)
-      const sel = window.getSelection()
-      sel.removeAllRanges()
-      sel.addRange(r)
-      break
-    }
-  }
-})
-await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
-await page.waitForTimeout(2000)
+await page.waitForTimeout(1500)
+const menuSource = await reviewSource()
 const deltaMarked = await page.evaluate(() =>
   [...document.querySelectorAll('#rendered mark')].some((el) => (el.textContent || '').includes('delta')),
 )
-const badgeGoneAfterMenu = !(await page.locator('.mode-badge').isVisible().catch(() => false))
 check(
-  'preview selection via menu writes a mark and clears mode',
-  deltaMarked && badgeGoneAfterMenu,
-  `marked=${deltaMarked} badgeGone=${badgeGoneAfterMenu}`,
+  'Review > Highlight applies to the current selection immediately',
+  menuPicked && menuSource.includes('{==delta==}') && deltaMarked,
+  `picked=${menuPicked} source=${JSON.stringify(menuSource)}`,
 )
+check('menu action never shows a badge', (await modeBadgeCount()) === 0, `count=${await modeBadgeCount()}`)
 
 // Obsidian edit via context menu routes through the shared dialog.
 const obsCard = page.locator('.comment-card').filter({ hasText: 'obsidian note' }).first()
@@ -1292,124 +1502,6 @@ if (await editBtn.isVisible().catch(() => false)) {
 }
 const srcAll = await page.locator('body').textContent()
 check('obsidian edit updates source', (srcAll || '').includes('obsidian edited'), '')
-
-// Insert by selection is a substitution: the selection is struck through
-// ({--beta--}) immediately (the same path Delete mode uses), then the insert
-// dialog asks for the replacement and OK appends the addition right after the
-// strikethrough ({--beta--}{++gamma++}).
-const insertSelPath = _join(reviewDir, 'insert-sel.md')
-_ws(insertSelPath, '# Insert sel\n\nalpha beta gamma\n')
-await page.locator('input[type=file]').setInputFiles(insertSelPath)
-await page.waitForTimeout(800)
-await page.locator('#rendered p').first().click() // focus the preview
-await page.waitForTimeout(200)
-await page.locator('[data-testid="action-review.insert"]').click()
-await page.waitForTimeout(200)
-await page.evaluate(() => {
-  const root = document.querySelector('#rendered')
-  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  let node
-  while ((node = tw.nextNode())) {
-    const idx = node.textContent.indexOf('beta')
-    if (idx >= 0) {
-      const r = document.createRange()
-      r.setStart(node, idx)
-      r.setEnd(node, idx + 4)
-      const s = window.getSelection()
-      s.removeAllRanges()
-      s.addRange(r)
-      break
-    }
-  }
-})
-await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
-await page.waitForTimeout(1200)
-const insertSelDialog = await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)
-const insertSelStruck = (await page.evaluate(() => window.getSourceText())) || ''
-check(
-  'insert mode by selection strikes the selection and opens the replacement dialog',
-  insertSelDialog && insertSelStruck.includes('{--beta--}') && !insertSelStruck.includes('{++beta++}'),
-  `dialog=${insertSelDialog} source=${JSON.stringify(insertSelStruck)}`,
-)
-// Interact only when the dialog opened: on the old behavior nothing opens,
-// and the source assertions below must still report their own failure (and
-// let the cancel pin run) instead of dying on a missing textarea.
-if (insertSelDialog) {
-  await page.locator('.comment-text-input').first().fill('gamma')
-  await page.locator('[data-testid="comment-dialog-ok"]').click()
-  await page.waitForTimeout(1200)
-}
-const insertSelSource = (await page.evaluate(() => window.getSourceText())) || ''
-check(
-  'insert substitution writes the addition immediately after the strike',
-  insertSelSource === '# Insert sel\n\nalpha {--beta--}{++gamma++} gamma\n',
-  JSON.stringify(insertSelSource),
-)
-const insertSelDel = await page.locator('#rendered del').filter({ hasText: 'beta' }).count()
-const insertSelIns = await page.locator('#rendered ins').filter({ hasText: 'gamma' }).count()
-const insertSelAdjacent = await page.evaluate(() => {
-  const del = [...document.querySelectorAll('#rendered del')].find((el) => (el.textContent || '') === 'beta')
-  const next = del ? del.nextElementSibling : null
-  return !!next && next.tagName === 'INS' && (next.textContent || '') === 'gamma'
-})
-check(
-  'insert substitution renders adjacent <del>beta</del><ins>gamma</ins>',
-  insertSelDel > 0 && insertSelIns > 0 && insertSelAdjacent,
-  `del=${insertSelDel} ins=${insertSelIns} adjacent=${insertSelAdjacent}`,
-)
-await page.locator('[data-testid="menu-review"]').click()
-await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
-await page.locator('[data-testid="action-review.acceptAll"]').click()
-await page.waitForTimeout(800)
-const insertSelAccepted = (await page.locator('#rendered').textContent()) || ''
-const insertSelInsAfter = await page.locator('#rendered ins').count()
-check(
-  'insert substitution accept-all keeps the replacement and drops the strike',
-  insertSelAccepted.includes('alpha gamma gamma') && !insertSelAccepted.includes('++') && !insertSelAccepted.includes('--') && insertSelInsAfter === 0,
-  `ins=${insertSelInsAfter} text=${JSON.stringify(insertSelAccepted.slice(0, 90))}`,
-)
-
-// Cancelling the replacement dialog keeps the already-applied deletion: it is
-// a legitimate, undoable CriticMarkup mark, not a half-finished edit.
-const insertCancelPath = _join(reviewDir, 'insert-sel-cancel.md')
-_ws(insertCancelPath, '# Insert cancel\n\nalpha beta gamma\n')
-await page.locator('input[type=file]').setInputFiles(insertCancelPath)
-await page.waitForTimeout(800)
-await page.locator('#rendered p').first().click()
-await page.waitForTimeout(200)
-await page.locator('[data-testid="action-review.insert"]').click()
-await page.waitForTimeout(200)
-await page.evaluate(() => {
-  const root = document.querySelector('#rendered')
-  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  let node
-  while ((node = tw.nextNode())) {
-    const idx = node.textContent.indexOf('beta')
-    if (idx >= 0) {
-      const r = document.createRange()
-      r.setStart(node, idx)
-      r.setEnd(node, idx + 4)
-      const s = window.getSelection()
-      s.removeAllRanges()
-      s.addRange(r)
-      break
-    }
-  }
-})
-await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
-await page.waitForTimeout(1200)
-// Escape dismisses the shared dialog (the backdrop/Cancel paths go through
-// the same cancel handler).
-await page.keyboard.press('Escape')
-await page.waitForTimeout(600)
-const insertCancelDialog = await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)
-const insertCancelSource = (await page.evaluate(() => window.getSourceText())) || ''
-const insertCancelDel = await page.locator('#rendered del').filter({ hasText: 'beta' }).count()
-check(
-  'cancelling the insert dialog keeps the deletion only',
-  !insertCancelDialog && insertCancelSource === '# Insert cancel\n\nalpha {--beta--} gamma\n' && insertCancelDel > 0,
-  `dialog=${insertCancelDialog} del=${insertCancelDel} source=${JSON.stringify(insertCancelSource)}`,
-)
 
 // Accept sel works from the rendered view: select a block, then Review >
 // Accept sel. It must not dead-end now that the editor is gone.
@@ -1507,28 +1599,6 @@ await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
 const keydownAcceptSel = () =>
   page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', ctrlKey: true, altKey: true, bubbles: true })))
-const selectPreviewText = (needle) =>
-  page.evaluate((needle) => {
-    const root = document.querySelector('#rendered')
-    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-    let node
-    while ((node = tw.nextNode())) {
-      const idx = node.textContent.indexOf(needle)
-      if (idx >= 0) {
-        const r = document.createRange()
-        r.setStart(node, idx)
-        r.setEnd(node, idx + needle.length)
-        const s = window.getSelection()
-        s.removeAllRanges()
-        s.addRange(r)
-        return true
-      }
-    }
-    return false
-  }, needle)
-const statusText = async () =>
-  (await page.locator('.status').count()) > 0 ? ((await page.locator('.status').first().textContent()) || '') : ''
-
 const stalePath = _join(reviewDir, 'snapshot-stale.md')
 const staleDoc = '# A\n\np1 {--x--}\n\n{>>c1<<}\n\n{>>c2<<}\n\np2 {--old--}\n'
 _ws(stalePath, staleDoc)
@@ -1611,14 +1681,9 @@ _ws(typographyPath, '# Typography\n\nsay "quoted" now\n')
 await page.locator('input[type=file]').setInputFiles(typographyPath)
 await page.waitForSelector('#rendered', { timeout: 15000 })
 await page.waitForTimeout(800)
-await page.locator('#rendered p').first().click()
-await page.waitForTimeout(200)
-await page.evaluate(() => window.getSelection().removeAllRanges())
-await page.keyboard.press('Escape')
-await page.locator('[data-testid="action-review.highlight"]').click()
-await page.waitForTimeout(200)
 const curlySelected = await selectPreviewText('\u201cquoted\u201d')
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(1200)
 const typographySource = (await page.evaluate(() => window.getSourceText())) || ''
 const typographyStatus = await statusText()
@@ -1639,14 +1704,9 @@ _ws(autolinkPath, '# Autolink\n\nvisit https://example.com/very/long/path now\n'
 await page.locator('input[type=file]').setInputFiles(autolinkPath)
 await page.waitForSelector('#rendered', { timeout: 15000 })
 await page.waitForTimeout(800)
-await page.locator('#rendered p').first().click()
-await page.waitForTimeout(200)
-await page.evaluate(() => window.getSelection().removeAllRanges())
-await page.keyboard.press('Escape')
-await page.locator('[data-testid="action-review.highlight"]').click()
-await page.waitForTimeout(200)
 const autolinkSelected = await selectPreviewText('example.com')
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(1200)
 const autolinkSource = (await page.evaluate(() => window.getSourceText())) || ''
 const autolinkStatus = await statusText()
@@ -1671,6 +1731,26 @@ const incChildPath = () =>
   page.evaluate(() => document.querySelector('#rendered .include-root')?.getAttribute('data-include-path'))
 const incTextOf = async (childPath) =>
   page.evaluate((p) => (typeof window.getIncludeText === 'function' ? window.getIncludeText(p) : null), childPath)
+const caretAfterTextInInclude = (needle) =>
+  page.evaluate((needle) => {
+    const root = document.querySelector('#rendered .include-root')
+    if (!root) return false
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = tw.nextNode())) {
+      const idx = node.textContent.indexOf(needle)
+      if (idx >= 0) {
+        const r = document.createRange()
+        r.setStart(node, idx + needle.length)
+        r.collapse(true)
+        const s = window.getSelection()
+        s.removeAllRanges()
+        s.addRange(r)
+        return true
+      }
+    }
+    return false
+  }, needle)
 const selectPreviewTextInInclude = (needle) =>
   page.evaluate((needle) => {
     const root = document.querySelector('#rendered .include-root')
@@ -1697,14 +1777,12 @@ await page.waitForTimeout(1200)
 const incChild = await incChildPath()
 const incOrig = await incTextOf(incChild)
 
-// (a) highlight a word inside the included paragraph.
+// (a) highlight a word inside the included paragraph: select, then act.
 await page.evaluate(() => window.getSelection().removeAllRanges())
-await page.keyboard.press('Escape')
-await page.waitForTimeout(200)
-await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(200)
 const incSelA = await selectPreviewTextInInclude('beta')
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(1500)
 const incAfterA = await incTextOf(incChild)
 const parentAfterA = await page.evaluate(() => window.getSourceText())
@@ -1723,17 +1801,15 @@ check(
 )
 check('include review: rendered mark appears inside the include', incMarkA === true, `marked=${incMarkA}`)
 
-// (b) comment on included text via the dialog.
+// (b) comment at a caret inside included text: the chip is written into the
+// included file at the anchor (no selection wrapping).
 await page.evaluate(() => window.getSelection().removeAllRanges())
-await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
-await page.locator('[data-testid="action-review.comment"]').click()
-await page.waitForTimeout(200)
-const incSelB = await selectPreviewTextInInclude('delta')
+const incSelB = await caretAfterTextInInclude('delta')
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
-await page.waitForSelector('[data-testid="comment-dialog"]', { state: 'visible', timeout: 5000 })
-await page.locator('[data-testid="comment-dialog"] .comment-text-input').fill('included remark')
-await page.locator('[data-testid="comment-dialog-ok"]').click()
+await page.locator('[data-testid="action-review.comment"]').click()
+const incDlgB = await waitReviewDialog()
+await fillAndConfirmReviewDialog('included remark')
 await page.waitForTimeout(1500)
 const incAfterB = await incTextOf(incChild)
 const parentAfterB = (await page.evaluate(() => window.getSourceText())) || ''
@@ -1742,8 +1818,8 @@ const incCommentLine = incCommentLines.findIndex((l) => l.includes('{>>') && l.i
 const incDeltaLine = incCommentLines.findIndex((l) => l.includes('delta'))
 check(
   'include review: dialog comment lands in the included file at the right lines',
-  incSelB && incCommentLine >= 0 && incDeltaLine >= 0 && incCommentLine === incDeltaLine,
-  `selected=${incSelB} included=${JSON.stringify(incAfterB)}`,
+  incSelB && incDlgB && incCommentLine >= 0 && incDeltaLine >= 0 && incCommentLine === incDeltaLine,
+  `selected=${incSelB} dialog=${incDlgB} included=${JSON.stringify(incAfterB)}`,
 )
 check(
   'include review: parent file is byte-identical after included comment',
@@ -1782,12 +1858,10 @@ const incDistOrig = incRfs(incDistChild, 'utf8')
 const { writeFileSync: incDistWs } = await import('node:fs')
 incDistWs(incDistChild, incDistOrig.replace('second paragraph delta epsilon', 'second paragraph delta epsilon mutated externally'))
 await page.evaluate(() => window.getSelection().removeAllRanges())
-await page.keyboard.press('Escape')
-await page.waitForTimeout(200)
-await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(200)
 const incSelD = await selectPreviewTextInInclude('gamma')
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.locator('[data-testid="action-review.highlight"]').click()
 await page.waitForTimeout(1500)
 const incAfterD = await incTextOf(incChild)
 const incStatusD = await statusText()
@@ -1821,38 +1895,32 @@ check(
   JSON.stringify(incOrig),
 )
 
-// (f) insert-by-selection inside the include is a substitution written back
-// to the included file: strike first, dialog appends right after it.
+// (f) insert at a caret inside the include is click-to-place: the addition is
+// written back to the included file at the anchor, never wrapped around text.
 await page.evaluate(() => window.getSelection().removeAllRanges())
-await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
-await page.locator('[data-testid="action-review.insert"]').click()
-await page.waitForTimeout(200)
-const incSelF = await selectPreviewTextInInclude('gamma')
+const incSelF = await caretAfterTextInInclude('gamma')
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
-await page.waitForTimeout(1200)
+await page.locator('[data-testid="action-review.insert"]').click()
+const incDlgF = await waitReviewDialog()
 const incStrikeF = await incTextOf(incChild)
-const incDlgF = await page.locator('[data-testid="comment-dialog"]').isVisible().catch(() => false)
 check(
-  'include review: insert strikes the included selection and opens the dialog',
-  incSelF && incDlgF && typeof incStrikeF === 'string' && incStrikeF.includes('{--gamma--}') && !incStrikeF.includes('{++'),
+  'include review: insert opens the dialog at the included caret',
+  incSelF && incDlgF && typeof incStrikeF === 'string' && incStrikeF === incAfterB,
   `selected=${incSelF} dialog=${incDlgF} included=${JSON.stringify(incStrikeF)}`,
 )
-await page.locator('[data-testid="comment-dialog"] .comment-text-input').fill('GAMMA')
-await page.locator('[data-testid="comment-dialog-ok"]').click()
+await fillAndConfirmReviewDialog('GAMMA')
 await page.waitForTimeout(1200)
 const incAfterF = await incTextOf(incChild)
 const parentAfterF = (await page.evaluate(() => window.getSourceText())) || ''
 const incAdjF = await page.evaluate(() =>
-  [...document.querySelectorAll('#rendered .include-root del')].some((del) => {
-    const next = del.nextElementSibling
-    return (del.textContent || '') === 'gamma' && !!next && next.tagName === 'INS' && (next.textContent || '') === 'GAMMA'
-  }),
+  [...document.querySelectorAll('#rendered .include-root ins')].some((ins) => (ins.textContent || '') === 'GAMMA'),
 )
 check(
-  'include review: insert substitution lands in the included file after the strike',
+  'include review: insert lands in the included file at the caret',
   typeof incAfterF === 'string' &&
-    incAfterF.includes('{--gamma--}{++GAMMA++}') &&
+    incAfterF.includes('alpha {==beta==} gamma{++GAMMA++}') &&
+    !incAfterF.includes('{--gamma--}') &&
     incAdjF &&
     parentAfterF === incRevParentDoc,
   `included=${JSON.stringify(incAfterF)} adjacent=${incAdjF} parent=${JSON.stringify(parentAfterF)}`,
