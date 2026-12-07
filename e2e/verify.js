@@ -1698,6 +1698,43 @@ check(
   JSON.stringify(incOrig),
 )
 
+// (f) insert-by-selection inside the include is a substitution written back
+// to the included file: strike first, dialog appends right after it.
+await page.evaluate(() => window.getSelection().removeAllRanges())
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+await page.locator('[data-testid="action-review.insert"]').click()
+await page.waitForTimeout(200)
+const incSelF = await selectPreviewTextInInclude('gamma')
+await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
+await page.waitForTimeout(1200)
+const incStrikeF = await incTextOf(incChild)
+const incDlgF = await page.locator('[data-testid="comment-dialog"]').isVisible().catch(() => false)
+check(
+  'include review: insert strikes the included selection and opens the dialog',
+  incSelF && incDlgF && typeof incStrikeF === 'string' && incStrikeF.includes('{--gamma--}') && !incStrikeF.includes('{++'),
+  `selected=${incSelF} dialog=${incDlgF} included=${JSON.stringify(incStrikeF)}`,
+)
+await page.locator('[data-testid="comment-dialog"] .comment-text-input').fill('GAMMA')
+await page.locator('[data-testid="comment-dialog-ok"]').click()
+await page.waitForTimeout(1200)
+const incAfterF = await incTextOf(incChild)
+const parentAfterF = (await page.evaluate(() => window.getSourceText())) || ''
+const incAdjF = await page.evaluate(() =>
+  [...document.querySelectorAll('#rendered .include-root del')].some((del) => {
+    const next = del.nextElementSibling
+    return (del.textContent || '') === 'gamma' && !!next && next.tagName === 'INS' && (next.textContent || '') === 'GAMMA'
+  }),
+)
+check(
+  'include review: insert substitution lands in the included file after the strike',
+  typeof incAfterF === 'string' &&
+    incAfterF.includes('{--gamma--}{++GAMMA++}') &&
+    incAdjF &&
+    parentAfterF === incRevParentDoc,
+  `included=${JSON.stringify(incAfterF)} adjacent=${incAdjF} parent=${JSON.stringify(parentAfterF)}`,
+)
+
 try { rmSync(reviewDir, { recursive: true, force: true }) } catch {}
 
 
