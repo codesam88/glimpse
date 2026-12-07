@@ -190,6 +190,25 @@ await page.waitForTimeout(100)
 const menus = await page.locator('[data-testid^="menu-"]').count()
 check('menus present', menus >= 3, `${menus}`)
 
+// Menu chrome is almost rectangular: triggers, the popover, and items carry
+// a small uniform radius — not Skeleton's soft container/base rounding.
+const menuRadiusPx = (selector) =>
+  page.locator(selector).first().evaluate((el) => {
+    const raw = getComputedStyle(el).borderRadius
+    const nums = raw.split(/\s+/).map((v) => parseFloat(v)).filter((n) => Number.isFinite(n))
+    return { raw, max: nums.length ? Math.max(...nums) : NaN }
+  })
+const fileTriggerRadius = await menuRadiusPx('[data-testid="menu-file"]')
+check('menubar trigger radius is small (<=4px)', fileTriggerRadius.max <= 4, JSON.stringify(fileTriggerRadius))
+await page.locator('[data-testid="menu-file"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+const popoverRadius = await menuRadiusPx('.menu-popover')
+check('menu popover radius is small (<=4px)', popoverRadius.max <= 4, JSON.stringify(popoverRadius))
+const menuItemRadius = await menuRadiusPx('.menu-popover [role="menuitem"]')
+check('menu item radius is small (<=4px)', menuItemRadius.max <= 4, JSON.stringify(menuItemRadius))
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+
 // Phase 0: a Skeleton preset is active on <html>, default cerberus, light mode.
 // Phase 4b: the preset switcher (View > Cerberus/Rose Pine/Terminus) writes
 // `data-theme`; the separate Dark mode item drives `data-mode`.

@@ -57,6 +57,12 @@
   --chrome-text: #ececf1;
   --chrome-text-dim: #a7a7b3;
 }
+/* Almost rectangular menu chrome: a small uniform radius on the menubar
+   triggers, the menu popover, and menu items — overriding Skeleton's soft
+   rounded-container/rounded-base. Unlayered author CSS beats the utility
+   layer; the preset-tonal fills are untouched. (Lives here, not in
+   Menu.svelte: Svelte prunes "unused" selectors on Zag component tags.) */
+.menu-trigger, .menu-popover, .menu-item { border-radius: 3px; }
 body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: var(--chrome-bg); color: var(--chrome-text); }
 #app { height: 100vh; display: flex; flex-direction: column; }
 * { box-sizing: border-box; }
