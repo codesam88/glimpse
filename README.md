@@ -20,9 +20,10 @@ outline.
   exact markdown flavor and supported syntax.
 - **Live view** — file watching with debounced refresh; scroll position
   preserved; included files are watched too.
-- **Review on the rendered view** — highlight (`Ctrl+H`), note (`Ctrl+N`),
-  strike (`Ctrl+D`); comments live in a sidebar (with outline tab) supporting
-  author tags, replies, edit/delete, and accept/reject with undo/redo.
+- **Review on the rendered view** — highlight (`Ctrl+H`), insert (`Ctrl+I`),
+  note (`Ctrl+N`), strike (`Ctrl+D`); comments live in a sidebar (with outline
+  tab) supporting author tags, replies, edit/delete, and accept/reject with
+  undo/redo.
 - **Transclusion** — embed other local documents with `[!path/to/file.md]`
   (or `[path/to/file.md]`); recursive up to 5 levels with cycle detection;
   included content is read-only in the parent view.
