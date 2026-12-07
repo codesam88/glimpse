@@ -4,7 +4,7 @@
   import { sanitizeHtml, renderDiagrams, setDiagramTypeEnabled } from './lib/diagrams.js'
   import { setIncludeEmbedMode, setShowCriticComments, setShowObsidianComments } from './lib/markdown.js'
   import { dirname, resolvePathAgainst } from './lib/paths.js'
-  import { PRESETS, PRESET_LABELS, DEFAULT_PRESET, normalizePreset, isLegacyDarkTheme, applyAppearance } from './lib/appearance.js'
+  import { PRESETS, PRESET_LABELS, DEFAULT_PRESET, normalizePreset, normalizeStoredDark, resolveAppearance, systemPrefersDark, isLegacyDarkTheme, applyAppearance } from './lib/appearance.js'
   import { transformCriticMarkup, wrapWithMarkers } from './lib/reviewTransforms.js'
   // transclude runtime uses fillIncludes (no text expansion)
   import { replaceOuterContent, removeOuter, insertReplyInside, parseCommentTree, ownCommentText, findCommentNodeAtOffset, findOuterAt, flattenComments, replaceObsidianAt, removeObsidianAt, maskCodeBlocks } from './lib/comments.js'
@@ -20,6 +20,11 @@
   let html = ''
   let themePreset = DEFAULT_PRESET
   let darkMode = false
+  // Where the mode came from: 'system' (OS signal, live-tracked) or 'manual'
+  // (the toggle wrote a stored choice). Stored wins; system is the default.
+  let darkSource = 'system'
+  let osMediaQuery = null
+  let osMediaHandler = null
   let loading = true
   let error = ''
   let md
@@ -852,6 +857,35 @@
     requestAnimationFrame(() => restoreAnchor(a))
   }
 
+  // OS tracking is only live while no manual choice is stored: the toggle
+  // stops it (persisting the manual choice), and a fresh profile with no
+  // stored preference starts it.
+  function stopOsTracking() {
+    if (osMediaQuery && osMediaHandler) {
+      try {
+        if (typeof osMediaQuery.removeEventListener === 'function') osMediaQuery.removeEventListener('change', osMediaHandler)
+        else if (typeof osMediaQuery.removeListener === 'function') osMediaQuery.removeListener(osMediaHandler)
+      } catch {}
+    }
+    osMediaQuery = null
+    osMediaHandler = null
+  }
+
+  function startOsTracking() {
+    stopOsTracking()
+    try {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+      osMediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
+      osMediaHandler = (e) => {
+        if (darkSource !== 'system') return
+        darkMode = !!(e && e.matches)
+        applyAppearanceAndRerender()
+      }
+      if (typeof osMediaQuery.addEventListener === 'function') osMediaQuery.addEventListener('change', osMediaHandler)
+      else if (typeof osMediaQuery.addListener === 'function') osMediaQuery.addListener(osMediaHandler)
+    } catch {}
+  }
+
   async function setThemePreset(next) {
     themePreset = normalizePreset(next)
     persist('theme', themePreset)
@@ -860,6 +894,8 @@
 
   async function setDarkMode(next) {
     darkMode = !!next
+    darkSource = 'manual'
+    stopOsTracking()
     persist('dark', darkMode)
     await applyAppearanceAndRerender()
   }
@@ -2327,8 +2363,19 @@
         const t = await store.get('theme')
         const d = await store.get('dark')
         themePreset = normalizePreset(t)
-        if (d !== null && d !== undefined) darkMode = !!d
-        else if (isLegacyDarkTheme(t)) darkMode = true
+        const storedDark = normalizeStoredDark(d)
+        if (storedDark !== null) {
+          darkMode = storedDark
+          darkSource = 'manual'
+        } else if (isLegacyDarkTheme(t)) {
+          darkMode = true
+          darkSource = 'manual'
+        } else {
+          const resolved = resolveAppearance(null, systemPrefersDark())
+          darkMode = resolved.dark
+          darkSource = resolved.source
+          startOsTracking()
+        }
         const z = await store.get('zoom')
         if (z !== null && z !== undefined) zoom = Number(z) || 1
         applyAppearance({ preset: themePreset, dark: darkMode })
@@ -2370,10 +2417,25 @@
           try { storedTheme = JSON.parse(t) } catch { storedTheme = t.replace(/^"|"$/g, '') }
         }
         themePreset = normalizePreset(storedTheme)
-        const d = localStorage.getItem('dark')
-        if (d !== null) {
-          try { darkMode = !!JSON.parse(d) } catch { darkMode = d === 'true' }
-        } else if (isLegacyDarkTheme(storedTheme)) darkMode = true
+        const rawDark = localStorage.getItem('dark')
+        let storedDark = null
+        if (rawDark !== null) {
+          let parsed = rawDark
+          try { parsed = JSON.parse(rawDark) } catch { /* keep the raw string */ }
+          storedDark = normalizeStoredDark(parsed)
+        }
+        if (storedDark !== null) {
+          darkMode = storedDark
+          darkSource = 'manual'
+        } else if (isLegacyDarkTheme(storedTheme)) {
+          darkMode = true
+          darkSource = 'manual'
+        } else {
+          const resolved = resolveAppearance(null, systemPrefersDark())
+          darkMode = resolved.dark
+          darkSource = resolved.source
+          startOsTracking()
+        }
         const z = localStorage.getItem('zoom')
         if (z) zoom = Number(JSON.parse(z)) || zoom
         const stb = localStorage.getItem('sidebarTab')
@@ -2452,6 +2514,7 @@
   }
 
   onDestroy(() => {
+    stopOsTracking()
     if (resizeObserver) { try { resizeObserver.disconnect() } catch {} }
     clearTimeout(restAnchorTimer)
     if (window.__mdv_cleanup_keybindings) { try { window.__mdv_cleanup_keybindings() } catch {} }
@@ -2891,7 +2954,7 @@
 {/if}
 
 <style>
-  .app-header { flex: 0 0 auto; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.25rem 0.5rem 0.4rem; background: var(--color-surface-100-900); border-bottom: 1px solid var(--color-surface-200-800); z-index: 50; }
+  .app-header { flex: 0 0 auto; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.25rem 0.5rem 0.4rem; background: var(--chrome-bg-raised); border-bottom: 1px solid var(--chrome-border); z-index: 50; }
   .menubar { display: flex; align-items: center; gap: 0.15rem; min-width: 0; }
   .menubar :global(.menu-trigger) { height: 28px; border-color: transparent; background: transparent; }
   .menubar :global(.menu-trigger:hover) { background: rgba(128,128,128,0.15); }
@@ -2906,7 +2969,7 @@
   .toolbar-mid { display: flex; align-items: center; gap: 0.5rem; flex: 1 1 auto; min-width: 200px; min-height: 0; position: relative; }
   .toolbar-end { display: inline-flex; align-items: center; gap: 0.4rem; flex-shrink: 0; }
   .toolbar-review { display: inline-flex; align-items: center; gap: 0.15rem; flex-shrink: 0; }
-  .toolbar-sep { width: 1px; height: 1.25rem; background: var(--color-surface-200-800); flex-shrink: 0; }
+  .toolbar-sep { width: 1px; height: 1.25rem; background: var(--chrome-border); flex-shrink: 0; }
   .mode-badge { display: inline-flex; align-items: center; gap: 0.4rem; }
   /* CSS-only tooltips: the toolbar used native title attributes, whose
      WebKitGTK tooltip windows left stale frames behind when the pointer
@@ -2926,8 +2989,8 @@
     z-index: 60;
     padding: 0.15rem 0.45rem;
     border-radius: 4px;
-    background: var(--color-surface-950-50);
-    color: var(--color-surface-50-950);
+    background: var(--chrome-text);
+    color: var(--chrome-bg);
     font-size: 0.75rem;
     font-weight: 400;
     line-height: 1.35;
@@ -2958,44 +3021,44 @@
   :global(.diagram-controls) { position: absolute; top: 0.4rem; right: 0.4rem; display: flex; gap: 0.25rem; opacity: 0; transition: opacity 0.15s; z-index: 5; }
   :global(.diagram-placeholder:hover .diagram-controls),
   :global(.diagram-placeholder:focus-within .diagram-controls) { opacity: 1; }
-  :global(.diagram-controls button) { width: 28px; height: 28px; padding: 0; border: 1px solid var(--color-surface-200-800); border-radius: 4px; background: var(--color-surface-100-900); color: var(--color-surface-950-50); cursor: pointer; font-size: 0.9rem; }
+  :global(.diagram-controls button) { width: 28px; height: 28px; padding: 0; border: 1px solid var(--chrome-border); border-radius: 4px; background: var(--chrome-bg-raised); color: var(--chrome-text); cursor: pointer; font-size: 0.9rem; }
   :global(.diagram-placeholder.diagram-fullwidth) { width: 100%; max-width: none; }
   :global(.diagram-placeholder.diagram-fullwidth svg) { width: 100% !important; height: auto !important; max-width: none !important; }
   .diagram-modal-backdrop { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.85); display: flex; align-items: center; justify-content: center; padding: 1rem; }
-  .diagram-modal { position: relative; max-width: 95vw; max-height: 95vh; background: var(--color-surface-50-950); color: var(--color-surface-950-50); border: 1px solid var(--color-surface-200-800); border-radius: 8px; padding: 1rem 1.25rem; box-shadow: 0 8px 32px rgba(0,0,0,0.35); min-width: min(22rem, 90vw); }
+  .diagram-modal { position: relative; max-width: 95vw; max-height: 95vh; background: var(--chrome-bg); color: var(--chrome-text); border: 1px solid var(--chrome-border); border-radius: 8px; padding: 1rem 1.25rem; box-shadow: 0 8px 32px rgba(0,0,0,0.35); min-width: min(22rem, 90vw); }
   .diagram-modal-body { padding: .5rem 0 0; }
-  .diagram-modal-close { position: absolute; top: -2.2rem; right: 0; width: 32px; height: 32px; border: 1px solid var(--color-surface-200-800); border-radius: 4px; background: var(--color-surface-100-900); color: var(--color-surface-950-50); cursor: pointer; }
+  .diagram-modal-close { position: absolute; top: -2.2rem; right: 0; width: 32px; height: 32px; border: 1px solid var(--chrome-border); border-radius: 4px; background: var(--chrome-bg-raised); color: var(--chrome-text); cursor: pointer; }
   .diagram-modal-body { display: flex; align-items: center; justify-content: center; }
   .diagram-modal-body svg { max-width: 95vw; max-height: 90vh; width: auto; height: auto; }
-  .zoom-stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--color-surface-200-800); border-radius: 4px; background: var(--color-surface-50-950); height: 32px; }
-  .zoom-stepper button { border: none; border-radius: 0; height: 100%; padding: 0 0.45rem; background: var(--color-surface-50-950); color: var(--color-surface-950-50); }
+  .zoom-stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--chrome-border); border-radius: 4px; background: var(--chrome-bg); height: 32px; }
+  .zoom-stepper button { border: none; border-radius: 0; height: 100%; padding: 0 0.45rem; background: var(--chrome-bg); color: var(--chrome-text); }
   .zoom-stepper button:first-child { border-top-left-radius: 3px; border-bottom-left-radius: 3px; }
   .zoom-stepper button:last-child { border-top-right-radius: 3px; border-bottom-right-radius: 3px; }
-  .zoom-stepper button + button { border-left: 1px solid var(--color-surface-200-800); }
+  .zoom-stepper button + button { border-left: 1px solid var(--chrome-border); }
   .zoom-stepper .zoom-pct { min-width: 3.2rem; font-size: 0.85rem; cursor: pointer; }
 
   .file-label input { display: none; }
-  .status { color: var(--color-surface-950-50); opacity: 0.7; }
+  .status { color: var(--chrome-text); opacity: 0.7; }
   .status.error { color: #b00020; opacity: 1; }
   .dirty { color: #b00020; font-size: 0.8rem; }
   .viewer { display: flex; flex: 1 1 auto; min-height: 0; }
   .conflict-banner { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; border-radius: 4px; }
   .link-error-card { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; border-radius: 4px; }
-  :global(.include-header) { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0.5rem; margin-bottom: 0.25rem; background: var(--color-surface-100-900); border-bottom: 1px solid var(--color-surface-200-800); font-size: 0.75rem; color: var(--color-surface-950-50); }
+  :global(.include-header) { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.25rem 0.5rem; margin-bottom: 0.25rem; background: var(--chrome-bg-raised); border-bottom: 1px solid var(--chrome-border); font-size: 0.75rem; color: var(--chrome-text); }
   :global(.include-path) { opacity: 0.8; }
-  :global(.include-open) { border: 0; border-radius: var(--radius-base); background: var(--color-surface-200-800); color: var(--color-surface-950-50); cursor: pointer; padding: 0.1rem 0.4rem; font-size: 0.7rem; }
+  :global(.include-open) { border: 0; border-radius: var(--radius-base); background: var(--chrome-border); color: var(--chrome-text); cursor: pointer; padding: 0.1rem 0.4rem; font-size: 0.7rem; }
   :global(.heading-flash) { background: #ff9800; color: #1f1300; transition: none; }
   .pane { overflow: hidden; min-width: 0; min-height: 0; }
   .preview-pane { height: 100%; min-height: 0; display: flex; flex-direction: row; }
   .preview-scroll { height: 100%; overflow: auto; padding: 0 1rem; position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
-  .sidebar { width: 280px; min-width: 280px; max-width: 280px; height: 100%; overflow: hidden; border-left: 1px solid var(--color-surface-200-800); background: var(--color-surface-100-900); color: var(--color-surface-950-50); display: flex; flex-direction: column; }
-  .sidebar-header { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem; border-bottom: 1px solid var(--color-surface-200-800); position: sticky; top: 0; background: var(--color-surface-100-900); z-index: 5; }
+  .sidebar { width: 280px; min-width: 280px; max-width: 280px; height: 100%; overflow: hidden; border-left: 1px solid var(--chrome-border); background: var(--chrome-bg-raised); color: var(--chrome-text); display: flex; flex-direction: column; }
+  .sidebar-header { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem; border-bottom: 1px solid var(--chrome-border); position: sticky; top: 0; background: var(--chrome-bg-raised); z-index: 5; }
   :global(.sidebar-tabs) { display: flex; gap: 0.25rem; flex: 1; }
   :global(.sidebar-body) { padding: 0.5rem; flex: 1; overflow: auto; min-height: 0; }
-  .empty-state { color: var(--color-surface-950-50); opacity: 0.6; font-size: 0.85rem; }
+  .empty-state { color: var(--chrome-text); opacity: 0.6; font-size: 0.85rem; }
   .outline-list { list-style: none; margin: 0; padding: 0; }
   .outline-item { margin: 0.15rem 0; }
-  .outline-link { display: block; width: 100%; text-align: left; background: transparent; border: none; color: var(--color-surface-950-50); cursor: pointer; font-size: 0.85rem; padding: 0.2rem 0.3rem; border-radius: 3px; }
+  .outline-link { display: block; width: 100%; text-align: left; background: transparent; border: none; color: var(--chrome-text); cursor: pointer; font-size: 0.85rem; padding: 0.2rem 0.3rem; border-radius: 3px; }
   .outline-link:hover { background: rgba(128,128,128,0.15); }
   .outline-link.active { font-weight: 700; color: var(--color-primary-600-400); }
   .comment-cards { display: flex; flex-direction: column; gap: 0.5rem; }
@@ -3006,7 +3069,7 @@
   .comment-text-input { min-height: 3rem; resize: vertical; }
   .comment-edit-actions { display: flex; gap: 0.25rem; }
   .context-menu-backdrop { position: fixed; inset: 0; z-index: 900; }
-  .context-menu { position: fixed; z-index: 901; display: flex; flex-direction: column; gap: 0.25rem; min-width: 120px; padding: 0.4rem; border: 1px solid var(--color-surface-200-800); border-radius: 6px; background: var(--color-surface-100-900); box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
+  .context-menu { position: fixed; z-index: 901; display: flex; flex-direction: column; gap: 0.25rem; min-width: 120px; padding: 0.4rem; border: 1px solid var(--chrome-border); border-radius: 6px; background: var(--chrome-bg-raised); box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
   .context-menu button { justify-content: flex-start; }
   .comment-meta { font-size: 0.7rem; opacity: 0.7; }
   .rendered { line-height: 1.6; color: var(--color-surface-950-50); background: var(--color-surface-50-950); }
@@ -3027,7 +3090,7 @@
   .rendered :global(th), .rendered :global(td) { text-align: inherit; }
   .rendered :global(.diagram-error) { color: #b00020; border: 1px solid #b00020; padding: 0.5rem; border-radius: 4px; }
   .rendered :global(.ditaa-banner) { background: var(--color-surface-100-900); color: var(--color-surface-950-50); opacity: 0.75; border: 1px solid var(--color-surface-200-800); padding: 0.5rem; border-radius: 4px; margin-top: 0.5rem; font-size: 0.8rem; }
-  .path { flex: 1 1 auto; min-width: 200px; font-size: 0.9rem; color: var(--color-surface-950-50); opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path { flex: 1 1 auto; min-width: 200px; font-size: 0.9rem; color: var(--chrome-text); opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rendered :global(.obsidian-comment) { color: #6b6b6b; font-style: italic; background: rgba(128,128,128,0.15); border-radius: 3px; padding: 0 0.2em; }
   .rendered :global(.obsidian-comment-block) { display: block; margin: 0.5em 0; padding: 0.5em; border-left: 3px solid #999; background: rgba(128,128,128,0.1); }
 </style>

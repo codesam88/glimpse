@@ -32,11 +32,32 @@
 #rendered hr { margin: 0.5em auto; border-style: inset; border-width: 1px; }
 #rendered table { border-collapse: separate; border-spacing: 2px; }
 
-/* Preset tokens only: chrome follows --color-* (light/dark via the paired
-   `*-50-950` names, which load-bearing `color-scheme` flips from data-mode).
-   No app-owned colour variables. */
-:root { font-family: system-ui, -apple-system, sans-serif; }
-body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: var(--color-surface-50-950); color: var(--color-surface-950-50); }
+/* Chrome/content split: presets are a CONTENT choice (diagram palettes and
+   code themes derive from the preset tokens). Chrome (header, menubar,
+   toolbar, sidebar, dialogs, banners, tooltips) consumes the neutral
+   `--chrome-*` set below, which follows `data-mode` only — never the
+   preset. The `.rendered` subtree and diagram internals keep consuming the
+   preset `--color-*` tokens. One global toggle still flips both: it writes
+   `data-mode`, which drives the chrome set here and the preset pairings in
+   content together. Skeleton `preset-*` utility classes used in chrome
+   markup keep their preset tint (they still follow the global toggle via
+   `data-mode`) — only the custom chrome surfaces are neutralised here. */
+:root {
+  font-family: system-ui, -apple-system, sans-serif;
+  --chrome-bg: #ebebef;
+  --chrome-bg-raised: #f7f7f9;
+  --chrome-border: #c9c9d2;
+  --chrome-text: #1d1d22;
+  --chrome-text-dim: #55555e;
+}
+:root[data-mode="dark"] {
+  --chrome-bg: #141417;
+  --chrome-bg-raised: #1f1f24;
+  --chrome-border: #3a3a44;
+  --chrome-text: #ececf1;
+  --chrome-text-dim: #a7a7b3;
+}
+body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: var(--chrome-bg); color: var(--chrome-text); }
 #app { height: 100vh; display: flex; flex-direction: column; }
 * { box-sizing: border-box; }
 a { color: var(--color-primary-600-400); }

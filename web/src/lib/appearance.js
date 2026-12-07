@@ -6,6 +6,12 @@
 //
 // `data-theme` selects the preset; `data-mode` selects light/dark. Nothing
 // else (no `html.dark` class, no inline color-scheme, no per-theme CSS vars).
+//
+// The mode itself has two sources: the OS `prefers-color-scheme` signal is
+// the default while nothing is stored (`source: 'system'`, live-tracked via
+// a matchMedia listener), and the light/dark toggle writes a manual choice
+// that wins over the OS (`source: 'manual'`). One switch still flips chrome
+// AND content together — applyAppearance stays the single DOM writer.
 
 import lightHljs from 'highlight.js/styles/github.css?raw'
 import darkHljs from 'highlight.js/styles/github-dark.css?raw'
@@ -27,6 +33,46 @@ export const PRESET_LABELS = {
  */
 export function normalizePreset(id) {
   return typeof id === 'string' && PRESETS.includes(id) ? id : DEFAULT_PRESET
+}
+
+/**
+ * Normalize a persisted dark-mode value to a manual choice.
+ * Storage backends disagree: the Tauri store returns booleans, localStorage
+ * returns JSON strings. Anything else means "no manual choice stored".
+ * @param {unknown} value
+ * @returns {boolean | null} the manual choice, or null when nothing was stored
+ */
+export function normalizeStoredDark(value) {
+  if (value === true || value === 'true') return true
+  if (value === false || value === 'false') return false
+  return null
+}
+
+/**
+ * Resolve the effective appearance from its two inputs. Total: any stored
+ * value and any OS signal produce a boolean mode plus its source. A stored
+ * manual choice always wins; otherwise the OS signal is the default.
+ * @param {unknown} storedDark persisted manual choice (backend-specific shape)
+ * @param {unknown} osDark OS `prefers-color-scheme: dark` signal
+ * @returns {{ dark: boolean, source: 'manual' | 'system' }}
+ */
+export function resolveAppearance(storedDark, osDark) {
+  const manual = normalizeStoredDark(storedDark)
+  if (manual !== null) return { dark: manual, source: 'manual' }
+  return { dark: !!osDark, source: 'system' }
+}
+
+/**
+ * Read the live OS dark signal. Total: false when matchMedia is unavailable.
+ * @returns {boolean}
+ */
+export function systemPrefersDark() {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return !!window.matchMedia('(prefers-color-scheme: dark)').matches
+    }
+  } catch {}
+  return false
 }
 
 // Settings written by the pre-preset build stored a theme id here. Their
