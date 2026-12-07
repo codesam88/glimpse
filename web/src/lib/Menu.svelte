@@ -6,6 +6,7 @@
     icon = '',
     items = [],
     open = $bindable(false),
+    onOpenChange = null,
     testId = '',
   } = $props()
 
@@ -24,11 +25,21 @@
     const item = items.find((it, i) => !it.separator && itemValue(it, i) === details.value)
     item?.run?.()
   }
+
+  // Controlled open: the parent owns which menubar menu is open. Zag still
+  // reports every open/close request (trigger click, Escape, outside click,
+  // item select) so the parent can keep a single menu open. When a parent
+  // callback is supplied, the parent owns the value; assigning locally here
+  // would desync the unmounted content from the parent's state.
+  function handleOpenChange(details) {
+    if (onOpenChange) onOpenChange(details.open)
+    else open = details.open
+  }
 </script>
 
 <Menu
   {open}
-  onOpenChange={({ open: next }) => { open = next }}
+  onOpenChange={handleOpenChange}
   onSelect={onSelect}
   positioning={{
     placement: 'bottom-start',

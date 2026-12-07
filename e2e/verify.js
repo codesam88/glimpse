@@ -206,6 +206,11 @@ const popoverRadius = await menuRadiusPx('.menu-popover')
 check('menu popover radius is small (<=4px)', popoverRadius.max <= 4, JSON.stringify(popoverRadius))
 const menuItemRadius = await menuRadiusPx('.menu-popover [role="menuitem"]')
 check('menu item radius is small (<=4px)', menuItemRadius.max <= 4, JSON.stringify(menuItemRadius))
+// The Zag positioner owns focus while a menu is open; a UA outline painted on
+// the popover surface reads as a stray blue frame. The visible focus cue is
+// the highlighted item, so the popover itself must not draw an outline.
+const popoverOutline = await page.locator('.menu-popover').first().evaluate((el) => getComputedStyle(el).outlineStyle)
+check('menu popover draws no focus-ring outline', popoverOutline === 'none', `outline-style=${popoverOutline}`)
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
 
@@ -346,6 +351,54 @@ check(
 )
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
+
+// Menubar hover coordination: with one menu open, hovering a sibling trigger
+// switches the open menu in one move — exactly one popover stays mounted and
+// it is the hovered menu. No click, no timers.
+await page.mouse.move(0, 0)
+await page.locator('[data-testid="menu-file"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+const fileOpenForHover = await waitPopoverFocus()
+const hoverBefore = await menuState()
+await page.locator('[data-testid="menu-view"]').hover()
+const hoverSwitched = await popoverCountSettles(() => {
+  const pops = [...document.querySelectorAll('.menu-popover')]
+  return pops.length === 1 && pops[0].querySelector('.menu-item-label')?.textContent?.trim() === 'Back'
+})
+const hoverFocused = await waitPopoverFocus()
+const hoverAfter = await menuState()
+check(
+  'hovering a sibling menu trigger switches the open menu without a click',
+  fileOpenForHover && hoverBefore.length === 1 && hoverBefore[0].labels[0] === 'Open' &&
+    hoverSwitched && hoverFocused && hoverAfter.length === 1 && hoverAfter[0].labels[0] === 'Back',
+  JSON.stringify({ before: hoverBefore, after: hoverAfter, switched: hoverSwitched, focused: hoverFocused }),
+)
+await page.keyboard.press('Escape')
+await popoverCountSettles(() => document.querySelectorAll('.menu-popover').length === 0)
+
+// Menubar arrow traversal (WAI menubar pattern). Focus moves between the three
+// triggers in the menubar container; Home/End jump to the ends. Tab already
+// works, so this only pins the arrow contract.
+const activeMenuTestId = () =>
+  page.evaluate(() => document.activeElement?.getAttribute('data-testid') || null)
+await page.mouse.move(0, 0)
+await page.locator('[data-testid="menu-file"]').focus()
+await page.keyboard.press('ArrowRight')
+const arrowToView = await activeMenuTestId()
+await page.keyboard.press('ArrowRight')
+const arrowToReview = await activeMenuTestId()
+await page.keyboard.press('ArrowLeft')
+const arrowBackToView = await activeMenuTestId()
+await page.keyboard.press('End')
+const arrowEnd = await activeMenuTestId()
+await page.keyboard.press('Home')
+const arrowHome = await activeMenuTestId()
+check(
+  'menubar arrows traverse triggers (Right File→View→Review, Left back, Home/End)',
+  arrowToView === 'menu-view' && arrowToReview === 'menu-review' &&
+    arrowBackToView === 'menu-view' && arrowEnd === 'menu-review' && arrowHome === 'menu-file',
+  JSON.stringify({ arrowToView, arrowToReview, arrowBackToView, arrowEnd, arrowHome }),
+)
 
 // View menu composition + ordering (reader-only: no Split view item).
 await page.locator('[data-testid="menu-view"]').click()

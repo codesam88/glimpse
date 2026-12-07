@@ -63,6 +63,11 @@
    layer; the preset-tonal fills are untouched. (Lives here, not in
    Menu.svelte: Svelte prunes "unused" selectors on Zag component tags.) */
 .menu-trigger, .menu-popover, .menu-item { border-radius: 3px; }
+/* The Zag menu content is programmatically focused while open; UA focus rings
+   (notably WebKitGTK) paint a blue frame around the whole popover. The
+   highlighted item (data-highlighted) is the visible focus cue. Triggers keep
+   their :focus-visible ring for keyboard users — only the popover is muted. */
+.menu-popover { outline: none; }
 body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: var(--chrome-bg); color: var(--chrome-text); }
 #app { height: 100vh; display: flex; flex-direction: column; }
 * { box-sizing: border-box; }

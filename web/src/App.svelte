@@ -74,6 +74,13 @@
   let commentDialog = null
   let commentTextareaEl = null
   let contextMenu = null
+  // Menubar coordination: exactly one File/View/Review menu can be open.
+  let openMenu = null
+  // Hover-follow opens the hovered menu. A click that lands on a menu hover
+  // just opened confirms it instead of toggling it shut; a second click (or
+  // Escape/outside click) still closes.
+  let menuOpenedByHover = false
+  let menuClickConfirmsHover = false
   let activeCommentId = null
   let currentPath = ''
   let unwatch = null
@@ -2479,6 +2486,66 @@
     loading = false
   })
 
+  // Menubar coordination. Hover follow only applies while a menu is open:
+  // move the single open id instead of keeping per-menu booleans. Arrow
+  // traversal is a menubar concern (button focus), not a Zag menu concern.
+  function menuTriggerFor(target) {
+    return target && typeof target.closest === 'function'
+      ? target.closest('[data-testid^="menu-"]')
+      : null
+  }
+  function menuIdFor(el) {
+    const id = el ? (el.getAttribute('data-testid') || '').replace(/^menu-/, '') : ''
+    return id === 'file' || id === 'view' || id === 'review' ? id : null
+  }
+  function reportMenu(id, isOpen) {
+    if (isOpen) {
+      openMenu = id
+      menuOpenedByHover = false
+      menuClickConfirmsHover = false
+      return
+    }
+    if (openMenu !== id) return
+    if (menuClickConfirmsHover) {
+      // Zag reports TRIGGER_CLICK as a close request on the already-hover-open
+      // menu. Keep it open: the click confirms what the pointer opened.
+      menuClickConfirmsHover = false
+      menuOpenedByHover = false
+      return
+    }
+    openMenu = null
+    menuOpenedByHover = false
+  }
+  function onMenubarClickCapture(e) {
+    const id = menuIdFor(menuTriggerFor(e.target))
+    menuClickConfirmsHover = !!(id && id === openMenu && menuOpenedByHover)
+  }
+  function onMenubarPointerOver(e) {
+    if (!openMenu) return
+    const id = menuIdFor(menuTriggerFor(e.target))
+    if (id && id !== openMenu) {
+      openMenu = id
+      menuOpenedByHover = true
+    }
+  }
+  function onMenubarKeyDown(e) {
+    const el = menuTriggerFor(e.target)
+    if (!el) return
+    const triggers = Array.from(e.currentTarget.querySelectorAll('[data-testid^="menu-"]'))
+    const index = triggers.indexOf(el)
+    if (index < 0) return
+    let next = null
+    if (e.key === 'ArrowRight') next = (index + 1) % triggers.length
+    else if (e.key === 'ArrowLeft') next = (index - 1 + triggers.length) % triggers.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = triggers.length - 1
+    if (next == null) return
+    e.preventDefault()
+    triggers[next].focus()
+    const id = menuIdFor(triggers[next])
+    if (id && openMenu) openMenu = id
+  }
+
   // keyboard save
   function onKeyDown(e) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -2532,10 +2599,12 @@
   Open .md <input type="file" accept=".md,.markdown,.txt" on:change={onFile} />
 </label>
 <header class="app-header" data-testid="app-header">
-  <div class="menubar" role="menubar" aria-label="Menu bar" data-testid="menubar">
+  <div class="menubar" role="menubar" aria-label="Menu bar" data-testid="menubar" on:pointerover={onMenubarPointerOver} on:click|capture={onMenubarClickCapture} on:keydown={onMenubarKeyDown}>
   <Menu
     label="File"
     testId="menu-file"
+    open={openMenu === 'file'}
+    onOpenChange={(isOpen) => reportMenu('file', isOpen)}
     items={[
       { id: 'file.open', label: 'Open', icon: 'folder-open', shortcut: getAction('file.open').shortcut, run: () => registryRunAction('file.open') },
       { id: 'file.save', label: 'Save', icon: 'content-save', shortcut: getAction('file.save').shortcut, disabled: isTauri() ? (!currentPath || !dirty) : !dirty, run: () => registryRunAction('file.save') },
@@ -2553,6 +2622,8 @@
   <Menu
     label="View"
     testId="menu-view"
+    open={openMenu === 'view'}
+    onOpenChange={(isOpen) => reportMenu('view', isOpen)}
     items={[
       { id: 'nav.back', label: 'Back', icon: 'arrow-left', shortcut: getAction('nav.back').shortcut, disabled: navIndex <= 0, run: () => registryRunAction('nav.back') },
       { id: 'nav.forward', label: 'Forward', icon: 'arrow-right', shortcut: getAction('nav.forward').shortcut, disabled: navIndex >= navHistory.length - 1, run: () => registryRunAction('nav.forward') },
@@ -3068,9 +3139,6 @@
   .comment-author { font-size: 0.75rem; font-weight: 700; margin-bottom: 0.15rem; }
   .comment-text-input { min-height: 3rem; resize: vertical; }
   .comment-edit-actions { display: flex; gap: 0.25rem; }
-  .context-menu-backdrop { position: fixed; inset: 0; z-index: 900; }
-  .context-menu { position: fixed; z-index: 901; display: flex; flex-direction: column; gap: 0.25rem; min-width: 120px; padding: 0.4rem; border: 1px solid var(--chrome-border); border-radius: 6px; background: var(--chrome-bg-raised); box-shadow: 0 4px 12px rgba(0,0,0,0.18); }
-  .context-menu button { justify-content: flex-start; }
   .comment-meta { font-size: 0.7rem; opacity: 0.7; }
   .rendered { line-height: 1.6; color: var(--color-surface-950-50); background: var(--color-surface-50-950); }
   .rendered :global(h1), .rendered :global(h2), .rendered :global(h3) { margin-top: 1.2em; }
