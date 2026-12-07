@@ -2460,6 +2460,72 @@ check(
   )
 }
 
+// Explicit `{#id}` ids and auto-slugified ids share one dedupe namespace.
+// `# Foo {#bar}` followed by `# Bar` must not mint two `id="bar"` elements:
+// the later heading gains `-1` so a `#bar-1` link resolves to it instead of
+// `getElementById` resolving to the first. Self-contained doc load so the
+// earlier fixture-dependent checks keep their fixture.
+{
+  const dedupeDir = mkdtempSync(_join(_tmpdir(), 'glimpse-heading-dedupe-'))
+  const dedupePath = _join(dedupeDir, 'heading-dedupe.md')
+  const dedupePre = 'top filler line\n\n'.repeat(45)
+  const dedupeMid = 'middle filler line\n\n'.repeat(45)
+  const dedupePost = 'bottom filler line\n\n'.repeat(45)
+  _ws(
+    dedupePath,
+    '# Heading dedupe\n\n' + dedupePre +
+      '# Foo {#bar}\n\n' + dedupeMid +
+      '# Bar\n\n[jump](#bar-1)\n\n' + dedupePost,
+  )
+  await page.locator('input[type=file]').setInputFiles(dedupePath)
+  await page.waitForFunction(
+    () => (document.querySelector('#rendered h1')?.textContent || '').includes('Heading dedupe'),
+    { timeout: 15000 },
+  )
+  await page.waitForTimeout(500)
+  const dedupeIds = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('#rendered h1'), (h) => ({
+      text: h.textContent.trim(),
+      id: h.id,
+    })),
+  )
+  const barCount = await page.evaluate(
+    () => document.querySelectorAll('#rendered [id="bar"]').length,
+  )
+  check(
+    'heading dedupe: explicit {#bar} then # Bar mint unique ids in order',
+    barCount === 1 &&
+      dedupeIds.filter((h) => h.id === 'bar').length === 1 &&
+      dedupeIds.filter((h) => h.id === 'bar').map((h) => h.text).join() === 'Foo' &&
+      dedupeIds.filter((h) => h.id === 'bar-1').map((h) => h.text).join() === 'Bar',
+    JSON.stringify({ barCount, dedupeIds }),
+  )
+  await page.locator('#rendered a[href="#bar-1"]').click()
+  const dedupeFlash = await page.evaluate(
+    () => !!document.getElementById('bar-1')?.classList.contains('heading-flash'),
+  )
+  await page.waitForTimeout(1300)
+  const dedupeScroll = await page.evaluate(() => {
+    const sc = document.querySelector('.preview-scroll')
+    const target = document.getElementById('bar-1')
+    if (!sc || !target) return { present: !!target, nearTop: false }
+    const scRect = sc.getBoundingClientRect()
+    const tRect = target.getBoundingClientRect()
+    return {
+      present: true,
+      text: target.textContent.trim(),
+      nearTop: tRect.top >= scRect.top - 8 && tRect.top <= scRect.top + scRect.height * 0.5,
+    }
+  })
+  const dedupeStatus = await statusText()
+  check(
+    'heading dedupe: link to the deduped id scrolls to the second heading',
+    dedupeFlash && dedupeScroll.present && dedupeScroll.text === 'Bar' && dedupeScroll.nearTop &&
+      !/Heading not found/.test(dedupeStatus),
+    JSON.stringify({ dedupeFlash, dedupeScroll, status: dedupeStatus }),
+  )
+}
+
 // Nav history across a fixture reload and a file open: the Reload action
 // (fixture in browser mode) resets the stack, opening a document appends, and
 // Back/Forward walk it. Pins the shared document-adoption path.

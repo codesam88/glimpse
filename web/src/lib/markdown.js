@@ -6,7 +6,7 @@ import texmath from 'markdown-it-texmath'
 import markdownItCritic from 'markdown-it-critic'
 import katex from 'katex'
 import hljs from 'highlight.js'
-import { slugify, Slugger } from './slug.js'
+import { slugify } from './slug.js'
 import { stripNestedComments } from './comments.js'
 
 import 'katex/dist/katex.min.css'
@@ -319,10 +319,21 @@ function includeSplitPlugin(md) {
 
 function headingIdPlugin(md) {
   md.core.ruler.after('source_line', 'heading_ids', (state) => {
-    const slugger = new Slugger()
-    // Explicit pandoc-style `{#id}` ids are used verbatim (case preserved),
-    // deduped case-sensitively. Only auto-generated ids are slugified.
-    const explicitSeen = new Set()
+    // One case-sensitive seen-set for both id sources: an explicit `{#id}` and
+    // an auto slug that mint the same candidate must not produce duplicate
+    // elements (getElementById would always resolve to the first). The first
+    // heading keeps the bare id; later ones gain -1, -2, ... until free.
+    const seen = new Set()
+    const claim = (base) => {
+      let id = base
+      if (seen.has(id)) {
+        let n = 1
+        while (seen.has(id + '-' + n)) n++
+        id = id + '-' + n
+      }
+      seen.add(id)
+      return id
+    }
     for (let i = 0; i < state.tokens.length; i++) {
       const token = state.tokens[i]
       if (token.type !== 'heading_open') continue
@@ -339,16 +350,9 @@ function headingIdPlugin(md) {
             if (last && last.type === 'text') last.content = last.content.replace(/\s*\{#[^}]+\}\s*$/, '')
           }
         }
-        let id = base
-        if (explicitSeen.has(id)) {
-          let n = 1
-          while (explicitSeen.has(id + '-' + n)) n++
-          id = id + '-' + n
-        }
-        explicitSeen.add(id)
-        try { token.attrSet('id', id) } catch (e) {}
+        try { token.attrSet('id', claim(base)) } catch (e) {}
       } else {
-        try { token.attrSet('id', slugger.slug(slugify(text))) } catch (e) {}
+        try { token.attrSet('id', claim(slugify(text))) } catch (e) {}
       }
     }
   })
