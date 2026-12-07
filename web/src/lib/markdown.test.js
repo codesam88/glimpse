@@ -349,8 +349,9 @@ describe('markdown rendering laws', () => {
     const el = parse(out)
     const chips = [...el.querySelectorAll('.critic.comment')]
     expect(chips.length).toBe(1)
-    expect(chips[0].getAttribute('title')).toContain('outer')
-    expect(chips[0].getAttribute('title')).toContain('inner')
+    expect(chips[0].getAttribute('data-tip')).toContain('outer')
+    expect(chips[0].getAttribute('data-tip')).toContain('inner')
+    expect(chips[0].hasAttribute('title')).toBe(false)
     expect(chips[0].textContent).not.toContain('outer')
     // chip text should not contain comment words
     expect(out).not.toContain('outer note')
@@ -362,12 +363,54 @@ describe('markdown rendering laws', () => {
       for (let i = 0; i < depth; i++) nested = '{>>' + word + ' ' + nested + ' tail' + i + '<<}'
       const out = md.render(nested)
       if (out.includes('&lt;&lt;}') || out.includes('<<}')) return false
-      // no comment words outside title: check 'INNER' not in text content outside title
-      const noTitleText = out.replace(/title="[^"]*"/g, '')
+      // no comment words outside the data-tip attribute: check 'INNER' not in
+      // text content outside the tip payload
+      const noTitleText = out.replace(/data-tip="[^"]*"/g, '')
       if (noTitleText.includes('INNER')) return false
       const chips = (noTitleText.match(/comment-marker/g) || []).length
       return chips === 1
     }), { numRuns: 100 })
+  })
+
+  it('rendered links carry the href as a CSS tooltip, never a native title', () => {
+    const out = md.render('[docs](https://example.com/a/b)')
+    const el = parse(out)
+    const link = el.querySelector('a')
+    expect(link).toBeTruthy()
+    expect(link.getAttribute('data-tip')).toBe('https://example.com/a/b')
+    expect(link.hasAttribute('title')).toBe(false)
+    expect(link.getAttribute('data-href')).toBe('https://example.com/a/b')
+  })
+
+  it('link tooltip law (property): data-tip mirrors href, title absent', () => {
+    fc.assert(fc.property(
+      fc.stringMatching(/^[a-z0-9/_.-]{0,30}$/),
+      (path) => {
+        const href = 'https://example.com/' + path
+        const out = md.render('[docs](' + href + ')')
+        const el = parse(out)
+        const link = el.querySelector('a')
+        return !!link &&
+          link.getAttribute('href') === href &&
+          link.getAttribute('data-tip') === href &&
+          !link.hasAttribute('title')
+      }
+    ), { numRuns: 200 })
+  })
+
+  it('critic chip tooltip law (property): full text in data-tip, title absent', () => {
+    fc.assert(fc.property(
+      fc.stringMatching(/^[a-z0-9][a-z0-9 .,!?-]{0,39}$/),
+      (text) => {
+        const out = md.render('{>>' + text + '<<}')
+        const el = parse(out)
+        const chip = el.querySelector('.critic.comment')
+        return !!chip &&
+          chip.getAttribute('data-tip') === text.trim() &&
+          !chip.hasAttribute('title') &&
+          !(chip.textContent || '').includes(text.trim())
+      }
+    ), { numRuns: 200 })
   })
 
   it('determinism: same input byte-identical output', () => {

@@ -68,6 +68,61 @@ body { margin: 0; padding: 0; height: 100vh; overflow: hidden; background: var(-
 * { box-sizing: border-box; }
 a { color: var(--color-primary-600-400); }
 
+/* Rendered-view CSS-only tooltips. Native title tooltips left stale frames
+   behind on WebKitGTK (the same mechanism the quickbar hit), so links, critic
+   chips and diagram controls carry data-tip and render their tip as a
+   pseudo-element. Inline content cannot reuse the toolbar's nowrap+ellipsis
+   box: the host may wrap across lines and hrefs are long, so the tip wraps
+   (width: max-content clamped by max-width) and breaks unbroken URLs instead.
+   Absolute positioning keeps it out of layout; display toggling (no opacity
+   transition) means no animated layer can outlive the hover. */
+#rendered [data-tip] { position: relative; }
+#rendered [data-tip]::after {
+  content: none;
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  background: var(--color-surface-950-50);
+  color: var(--color-surface-50-950);
+  font-size: 0.75rem;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: max-content;
+  max-width: min(40rem, 80vw);
+  pointer-events: none;
+  transition: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+#rendered [data-tip]:hover::after,
+#rendered [data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  display: block;
+}
+/* Diagram controls sit at the top-right corner: anchor their tip to the
+   button's right edge so it grows inwards instead of off the placeholder. */
+#rendered .diagram-controls [data-tip]::after { left: auto; right: 0; }
+
+/* Skeleton paints every <code> with a brand-tinted wash; in the rendered view
+   that read as link-coloured. Inline code gets a neutral surface chip instead
+   (both modes via the paired preset tokens). Fenced blocks keep their own
+   background and syntax highlighting: the selector excludes pre > code. */
+#rendered :not(pre) > code {
+  background: var(--color-surface-100-900);
+  color: var(--color-surface-950-50);
+  border: 1px solid var(--color-surface-200-800);
+  border-radius: 3px;
+  padding: 0 0.25em;
+}
+
 /* CriticMarkup (markdown-it-critic). ins/del ride the paired preset tokens;
    mark uses a fixed translucent yellow because the warning token is orange
    in Cerberus/Rose Pine and pink in Terminus, so the highlight would change
