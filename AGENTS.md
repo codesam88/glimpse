@@ -19,7 +19,7 @@ justification comment in the file).
 Self-contained — never resolve dependencies from outside the repo; never
 touch other project directories. Scratch scripts: `e2e/scratch/` (gitignored)
 or `/tmp/opencode`. System prereqs (Tauri Linux): libwebkit2gtk-4.1-dev,
-libgtk-3-dev, librsvg2-dev, patchelf. Commands: `just --list` is the command inventory (justfile at repo root);
+libgtk-3-dev, librsvg2-dev, patchelf (or run `just setup-dev`). Commands: `just --list` is the command inventory (justfile at repo root);
 README holds install + design notes. The canonical e2e check is
 `npm --prefix e2e test` (or `just e2e`): `e2e/harness.mjs` reserves a free
 port, starts `vite preview`, runs `verify.js`, then kills the process group

@@ -96,7 +96,8 @@ recipe in the same change.
 ### Raw commands
 
 ```
-npm --prefix web install     # frontend deps
+just setup-dev               # first-time setup: system libs, Node toolchain, npm + cargo deps, Playwright browsers
+npm --prefix web install     # frontend deps (or: npm --prefix web ci for a clean install)
 npm --prefix web run dev     # dev server http://127.0.0.1:5173
 npm --prefix web run build   # production build -> web/dist
 npm --prefix web test        # unit + property tests (vitest + fast-check)
