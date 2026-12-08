@@ -96,7 +96,7 @@ recipe in the same change.
 ### Raw commands
 
 ```
-just setup-dev               # first-time setup: system libs, Node toolchain, npm + cargo deps, Playwright browsers
+just setup-dev               # first-time check: report missing deps, then run the fix it prints
 npm --prefix web install     # frontend deps (or: npm --prefix web ci for a clean install)
 npm --prefix web run dev     # dev server http://127.0.0.1:5173
 npm --prefix web run build   # production build -> web/dist
