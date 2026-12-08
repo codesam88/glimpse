@@ -437,8 +437,36 @@ const iMermaid = viewLabels.findIndex((l) => l === 'Mermaid')
 check('View menu has no Split view item', !viewLabels.some((l) => l.startsWith('Split view')), viewLabels.join(', '))
 check('View menu order: Embed linked markdown < Mermaid', iEmbed >= 0 && iMermaid >= 0 && iEmbed < iMermaid, viewLabels.join(', '))
 check('View menu has no global "Diagrams: on/off" item', !viewLabels.some((l) => /^Diagrams: (on|off)$/.test(l)), viewLabels.join(', '))
+
+// View menu: Sidebar entry bound to sidebar.toggle.
+const sidebarMenuItem = viewPop.locator('[data-testid="action-sidebar.toggle"]')
+check('View menu lists Sidebar entry', await sidebarMenuItem.count() === 1, viewLabels.join(', '))
+const sidebarShortcutText = (await sidebarMenuItem.locator('.menu-item-shortcut').textContent().catch(() => '')) || ''
+check('Sidebar entry shows Ctrl+B shortcut', /Ctrl\+b/i.test(sidebarShortcutText), JSON.stringify(sidebarShortcutText))
+const sidebarCheckedBeforeMenu = await sidebarMenuItem.getAttribute('data-checked')
+check('Sidebar entry checked reflects sidebar open', sidebarCheckedBeforeMenu === 'true', String(sidebarCheckedBeforeMenu))
+
 await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
+
+// Sidebar menu entry toggles sidebar visibility + check state; Ctrl+B toggles back.
+const sidebarCountBeforeMenu = await page.locator('[data-testid="sidebar"]').count()
+await page.locator('[data-testid="menu-view"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('[data-testid="action-sidebar.toggle"]').click()
+await page.waitForTimeout(200)
+const sidebarCountAfterMenu = await page.locator('[data-testid="sidebar"]').count()
+check('Sidebar menu entry toggles sidebar visibility', sidebarCountAfterMenu !== sidebarCountBeforeMenu, `${sidebarCountBeforeMenu}->${sidebarCountAfterMenu}`)
+await page.locator('[data-testid="menu-view"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+const sidebarCheckedAfterMenu = await page.locator('[data-testid="action-sidebar.toggle"]').getAttribute('data-checked')
+check('Sidebar menu entry check state flips', sidebarCheckedAfterMenu === 'false', String(sidebarCheckedAfterMenu))
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+await page.keyboard.press('Control+b')
+await page.waitForTimeout(200)
+const sidebarCountAfterKey = await page.locator('[data-testid="sidebar"]').count()
+check('Ctrl+B toggles sidebar back', sidebarCountAfterKey === sidebarCountBeforeMenu, `${sidebarCountAfterKey} vs ${sidebarCountBeforeMenu}`)
 
 // Settings dialog.
 await page.locator('[data-testid="menu-file"]').click()

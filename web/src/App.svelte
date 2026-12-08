@@ -2648,6 +2648,7 @@
     items={[
       { id: 'nav.back', label: 'Back', icon: 'arrow-left', shortcut: getAction('nav.back').shortcut, disabled: navIndex <= 0, run: () => registryRunAction('nav.back') },
       { id: 'nav.forward', label: 'Forward', icon: 'arrow-right', shortcut: getAction('nav.forward').shortcut, disabled: navIndex >= navHistory.length - 1, run: () => registryRunAction('nav.forward') },
+      { id: 'sidebar.toggle', label: 'Sidebar', icon: 'chevron-right', checked: sidebarOpen, shortcut: getAction('sidebar.toggle').shortcut, run: () => registryRunAction('sidebar.toggle') },
       { separator: true },
       { label: `Embed linked markdown: ${settings.embedLinkedMarkdown ? 'on' : 'off'}`, icon: 'split', checked: settings.embedLinkedMarkdown, run: () => { patchSettings({ embedLinkedMarkdown: !settings.embedLinkedMarkdown }); lastHash = ''; loadText(text) } },
       { separator: true },
