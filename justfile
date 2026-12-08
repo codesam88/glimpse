@@ -94,9 +94,6 @@ web-e2e:
 	npm --prefix web ci
 	npm --prefix web run build
 	npm --prefix e2e ci
-	npx --prefix e2e playwright install chromium
-	node --test e2e/harness.test.mjs
-	# The harness owns the preview server: free port, readiness poll,
-	# process-group teardown, and a port sweep for orphaned listeners.
-	# E2E_BROWSER=webkit selects a different engine.
+	npx --prefix e2e playwright install chromium webkit
+	# Playwright owns the preview server lifecycle (playwright.config.js).
 	npm --prefix e2e test

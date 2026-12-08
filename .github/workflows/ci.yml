@@ -115,20 +115,9 @@ jobs:
       - name: Install Playwright browsers
         run: npx --prefix e2e playwright install chromium webkit --with-deps
 
-      - name: Harness self-test
-        run: node --test e2e/harness.test.mjs
-
-      # The harness starts and tears down its own preview server and sweeps
-      # the port afterwards, so there is no separate preview lifecycle here.
-      - name: Run e2e (Chromium)
+      # Playwright owns the preview server lifecycle (playwright.config.js).
+      - name: Run e2e (Chromium + WebKit)
         run: npm --prefix e2e test
-        env:
-          E2E_BROWSER: chromium
-
-      - name: Run e2e (WebKit)
-        run: npm --prefix e2e test
-        env:
-          E2E_BROWSER: webkit
 
   # Packaging/publishing moved to release.yml (runs on main pushes = rolling
   # releases, and on v* tags = real releases). Required checks follow there.

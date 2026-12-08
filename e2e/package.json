@@ -4,9 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node harness.mjs",
-    "test:harness": "node --test harness.test.mjs",
-    "verify": "node verify.js"
+    "test": "playwright test"
   },
   "keywords": [],
   "author": "",

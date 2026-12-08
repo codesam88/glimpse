@@ -8,3 +8,4 @@ dist/
 .DS_Store
 e2e/node_modules/
 e2e/scratch/
+e2e/test-results/
