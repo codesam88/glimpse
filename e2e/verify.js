@@ -373,6 +373,33 @@ check(
     hoverSwitched && hoverFocused && hoverAfter.length === 1 && hoverAfter[0].labels[0] === 'Back',
   JSON.stringify({ before: hoverBefore, after: hoverAfter, switched: hoverSwitched, focused: hoverFocused }),
 )
+// Hover-switching must include the Review menu in both directions: it was
+// once unwired from the shared open state, so hovering its trigger closed
+// everything instead of switching (and leaving it opened blocked switching
+// away again).
+await page.locator('[data-testid="menu-view"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('[data-testid="menu-review"]').hover()
+const hoverToReview = await popoverCountSettles(() => {
+  const pops = [...document.querySelectorAll('.menu-popover')]
+  return pops.length === 1 && pops[0].querySelector('.menu-item-label')?.textContent?.trim() === 'Undo'
+})
+await page.keyboard.press('Escape')
+await page.waitForTimeout(200)
+await page.locator('[data-testid="menu-review"]').click()
+await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
+await page.locator('[data-testid="menu-file"]').hover()
+const hoverFromReview = await popoverCountSettles(() => {
+  const pops = [...document.querySelectorAll('.menu-popover')]
+  return pops.length === 1 && pops[0].querySelector('.menu-item-label')?.textContent?.trim() === 'Open'
+})
+await page.keyboard.press('Escape')
+await popoverCountSettles(() => document.querySelectorAll('.menu-popover').length === 0)
+check(
+  'hover-switching covers the Review menu in both directions',
+  hoverToReview && hoverFromReview,
+  JSON.stringify({ toReview: hoverToReview, fromReview: hoverFromReview }),
+)
 await page.keyboard.press('Escape')
 await popoverCountSettles(() => document.querySelectorAll('.menu-popover').length === 0)
 

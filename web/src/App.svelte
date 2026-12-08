@@ -2673,6 +2673,8 @@
   <Menu
     label="Review"
     testId="menu-review"
+    open={openMenu === 'review'}
+    onOpenChange={(isOpen) => reportMenu('review', isOpen)}
     items={[
       { id: 'review.undo', label: 'Undo', icon: 'undo', shortcut: getAction('review.undo').shortcut, run: () => registryRunAction('review.undo') },
       { id: 'review.redo', label: 'Redo', icon: 'redo', shortcut: getAction('review.redo').shortcut, run: () => registryRunAction('review.redo') },
