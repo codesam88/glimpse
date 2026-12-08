@@ -1456,7 +1456,21 @@ await ctxCard.click({
 })
 await page.waitForSelector('.context-menu', { state: 'visible', timeout: 5000 })
 const ctxActionLabels = (await page.locator('.context-menu button').allTextContents()).map((t) => t.trim())
-const ctxMenuBox = await page.locator('.context-menu').boundingBox()
+// Positioning (Zag floating-ui) can lag mount by a frame; CI has been
+// observed measuring the pre-position box ({x:0,y:-300}) while local runs
+// measure the settled box. Poll until the box is fully inside the viewport
+// (or timeout) instead of trusting a single frame — a genuinely misplaced
+// menu still fails below, only the measurement race is absorbed.
+let ctxMenuBox = await page.locator('.context-menu').boundingBox()
+const ctxSettleStart = Date.now()
+while (Date.now() - ctxSettleStart < 3000) {
+  if (!!ctxMenuBox && !!ctxVp &&
+    ctxMenuBox.x >= -0.5 && ctxMenuBox.y >= -0.5 &&
+    ctxMenuBox.x + ctxMenuBox.width <= ctxVp.width + 0.5 &&
+    ctxMenuBox.y + ctxMenuBox.height <= ctxVp.height + 0.5) break
+  await page.waitForTimeout(100)
+  ctxMenuBox = await page.locator('.context-menu').boundingBox()
+}
 const ctxInside = !!ctxMenuBox && !!ctxVp &&
   ctxMenuBox.x >= -0.5 && ctxMenuBox.y >= -0.5 &&
   ctxMenuBox.x + ctxMenuBox.width <= ctxVp.width + 0.5 &&
