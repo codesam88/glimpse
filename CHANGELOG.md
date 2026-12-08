@@ -7,6 +7,11 @@ All notable changes to Glimpse. Format based on
 
 ### Fixed
 
+- **Scroll position no longer jumps after zoom or resize** — the
+  resize-debounce restored a stale scroll anchor captured before background
+  rendering settled, parking the viewport at the wrong line with no further
+  correction. It now re-asserts a freshly captured anchor once layout
+  settles (and yields to an in-flight user scroll).
 - **Frontmatter shown, not hidden** — a leading YAML frontmatter block now
   renders as a small verbatim section at the top of the document instead of
   disappearing. The `---` delimiters are structural and excluded; the source

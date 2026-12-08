@@ -120,13 +120,8 @@
   let userScrolledDuringFill = false
   let resizeObserver = null
   let resizeTimer = null
-  let resizeAnchor = null
+  let lastUserScrollAt = 0
   let resizeObserverEnabled = false
-  // Anchor at the last settled scroll position. Geometry changes (resize,
-  // zoom, sidebar, reflow) must restore THIS, never an anchor captured after
-  // the layout already moved.
-  let restAnchor = null
-  let restAnchorTimer = null
 
   // save echo suppression
   let saving = false
@@ -198,7 +193,6 @@
     if (anchor && !userScrolledDuringFill) {
       requestAnimationFrame(() => restoreAnchor(anchor))
     } else if (scrollMode === 'top' && previewEl && !userScrolledDuringFill) {
-      restAnchor = null
       programmaticScroll = true
       previewEl.scrollTop = 0
       requestAnimationFrame(() => { programmaticScroll = false })
@@ -320,17 +314,7 @@
     const target = previewEl.scrollTop + (r.top - previewRect.top) - a.frac * previewRect.height
     programmaticScroll = true
     previewEl.scrollTop = Math.max(0, target)
-    restAnchor = a
     requestAnimationFrame(() => { programmaticScroll = false })
-  }
-
-  // Recomputed lazily after the user stops scrolling (reading hundreds of
-  // element rects on every scroll event would be wasteful).
-  function noteRestAnchor() {
-    clearTimeout(restAnchorTimer)
-    restAnchorTimer = setTimeout(() => {
-      if (!programmaticScroll) restAnchor = captureAnchor()
-    }, 150)
   }
 
   // sidebar helpers
@@ -601,7 +585,7 @@
   }
 
   function handlePreviewScroll() {
-    if (!programmaticScroll) { userScrolledDuringFill = true; noteRestAnchor() }
+    if (!programmaticScroll) { userScrolledDuringFill = true; lastUserScrollAt = Date.now() }
     updateSidebarActive()
   }
 
@@ -2503,15 +2487,18 @@
       applySettingsSideEffects()
     }
 
-    // ResizeObserver for logical scroll preservation on geometry changes
+    // ResizeObserver for logical scroll preservation on geometry changes.
+    // The anchor is captured live when the debounce fires (layout settled),
+    // never from stored state that predates an in-flight render. A scroll
+    // in flight wins over the restore.
     try {
       resizeObserver = new ResizeObserver(() => {
         if (!resizeObserverEnabled) return
-        if (!resizeAnchor) resizeAnchor = restAnchor
         clearTimeout(resizeTimer)
         resizeTimer = setTimeout(() => {
-          restoreAnchor(resizeAnchor)
-          resizeAnchor = null
+          if (Date.now() - lastUserScrollAt < 150) return
+          const a = captureAnchor()
+          if (a) restoreAnchor(a)
         }, 100)
       })
       if (previewEl) resizeObserver.observe(previewEl)
@@ -2604,7 +2591,6 @@
   onDestroy(() => {
     stopOsTracking()
     if (resizeObserver) { try { resizeObserver.disconnect() } catch {} }
-    clearTimeout(restAnchorTimer)
     if (window.__mdv_cleanup_keybindings) { try { window.__mdv_cleanup_keybindings() } catch {} }
     if (unwatch) { try { unwatch() } catch {} }
     clearTimeout(debounceTimer)
