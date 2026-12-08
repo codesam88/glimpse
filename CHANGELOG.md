@@ -75,16 +75,16 @@ All notable changes to Glimpse. Format based on
 
 ### Changed
 
-- **Selection-first review** — Highlight and Delete act on the current preview
-  selection as soon as the button, Review menu item or shortcut (`Ctrl+H` /
-  `Ctrl+D`) is used. Insert (`Ctrl+I`) and Comment (`Ctrl+N`) are click-to-place:
-  the caret in the preview anchors the dialog, and a pre-existing selection is
-  collapsed rather than wrapped (selecting text and inserting no longer strikes
-  it through as a substitution). The four armed modes, the toolbar mode badge,
-  abort-on-outside-click and Escape-cancels-mode are gone: the preview is always
-  selectable and Escape only closes dialogs and menus. With no selection, or no
-  caret in the preview, the action says what it needs in the status line instead
-  of dead-ending silently.
+- **Selection-first Highlight/Delete, armed Insert/Comment** — Highlight and
+  Delete act on the current preview selection as soon as the button, Review
+  menu item or shortcut (`Ctrl+H` / `Ctrl+D`) is used. Insert (`Ctrl+I`) and
+  Comment (`Ctrl+N`) arm a mode instead: the button toggles it (Comment also
+  opens the sidebar comments tab on arming), and the next click or drag in the
+  preview anchors the dialog — a collapsed caret places the mark, a selection
+  is annotated (Insert over a selection substitutes `{--old--}{++new++}`).
+  Escape or the same button cancels the armed mode; Highlight/Delete never
+  arm. With no selection, the action says what it needs in the status line
+  instead of dead-ending silently.
 - **Removed global diagrams toggle** — the View-menu "Diagrams: on/off" master
   switch is gone; per-type toggles (Mermaid, PlantUML, Graphviz/DOT,
   WaveDrom, Nomnoml) remain and always render when enabled. View menu items

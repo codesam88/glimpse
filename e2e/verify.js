@@ -908,10 +908,11 @@ check('nested: parent excerpt excludes inner reply', parentText.includes('out') 
 const replyCards = page.locator('.comment-card.reply').filter({ hasText: 'inner reply' })
 check('nested: reply card exists', await replyCards.count() > 0, '')
 
-// ── Review is selection-first: there is no armed mode ──────────────────────
+// ── Review: Highlight/Delete are selection-first; Insert/Comment arm ─────
 // Highlight/Delete act on the current preview selection the moment they are
-// invoked; Insert/Comment open their dialog at the click/caret anchor. No
-// mode state exists, so no badge can ever appear.
+// invoked. Insert/Comment arm a mode (Insert: no sidebar; Comment: sidebar
+// opens on arming); the next preview click/drag anchors the dialog. The badge
+// appears only while Insert/Comment is armed.
 const reviewSource = async () => (await page.evaluate(() => window.getSourceText())) || ''
 const previewMouseUp = () => page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
 const previewCursor = () => page.locator('.preview-scroll').evaluate((el) => getComputedStyle(el).cursor)
@@ -1041,6 +1042,8 @@ await loadReviewDoc(insertCaretPath)
 const insertCaretPlaced = await caretAfterPreviewText('beta')
 await previewMouseUp()
 await page.locator('[data-testid="action-review.insert"]').click()
+await page.waitForTimeout(200)
+await previewMouseUp()
 const insertCaretDlg = await waitReviewDialog()
 check(
   'Insert with a caret opens the dialog at the click point',
@@ -1087,11 +1090,13 @@ await loadReviewDoc(insertSelPath)
 const insertSelPicked = await selectPreviewText('beta')
 await previewMouseUp()
 await page.locator('[data-testid="action-review.insert"]').click()
+await page.waitForTimeout(200)
+await previewMouseUp()
 const insertSelDlg = await waitReviewDialog()
 const insertSelLive = await page.evaluate(() => window.getSelection().toString())
 check(
-  'Insert collapses a pre-existing selection instead of consuming it',
-  insertSelPicked && insertSelDlg && !insertSelLive.includes('beta') && (await reviewSource()) === '# Insert sel\n\nalpha beta gamma\n',
+  'Insert arms and opens the dialog after substituting the selection',
+  insertSelPicked && insertSelDlg && !insertSelLive.includes('beta'),
   `picked=${insertSelPicked} dialog=${insertSelDlg} live=${JSON.stringify(insertSelLive)}`,
 )
 await fillAndConfirmReviewDialog('gamma')
@@ -1099,11 +1104,8 @@ await page.waitForTimeout(1200)
 const insertSelSource = await reviewSource()
 const insertSelDel = await page.locator('#rendered del').count()
 check(
-  'Insert with a selection inserts at the click point, not around the selection',
-  insertSelSource === '# Insert sel\n\nalpha beta{++gamma++} gamma\n' &&
-    !insertSelSource.includes('{--') &&
-    !insertSelSource.includes('{++beta++}') &&
-    insertSelDel === 0,
+  'Insert with a selection substitutes {--old--}{++new++}',
+  insertSelSource === '# Insert sel\n\nalpha {--beta--}{++gamma++} gamma\n',
   JSON.stringify(insertSelSource),
 )
 
@@ -1114,6 +1116,8 @@ await loadReviewDoc(reviewPath)
 const commentCaret = await caretAfterPreviewText('gamma')
 await previewMouseUp()
 await page.locator('[data-testid="action-review.comment"]').click()
+await page.waitForTimeout(200)
+await previewMouseUp()
 await page.waitForTimeout(400)
 const ed = await page.locator('.comment-card.editing').count()
 const addDialogOpen = await page.locator('.dialog-backdrop').first().isVisible().catch(() => false)
@@ -1211,6 +1215,8 @@ check(
 const keyInsertCaret = await caretAfterPreviewText('beta')
 await previewMouseUp()
 await page.keyboard.press('Control+i')
+await page.waitForTimeout(200)
+await previewMouseUp()
 const keyInsertDlg = await waitReviewDialog()
 check('Ctrl+I opens the insert dialog at the caret', keyInsertCaret && keyInsertDlg, `caret=${keyInsertCaret} dialog=${keyInsertDlg}`)
 await fillAndConfirmReviewDialog('added')
@@ -1224,6 +1230,8 @@ check(
 const keyCommentCaret = await caretAfterPreviewText('delta')
 await previewMouseUp()
 await page.keyboard.press('Control+n')
+await page.waitForTimeout(200)
+await previewMouseUp()
 const keyCommentDlg = await waitReviewDialog()
 check('Ctrl+N opens the comment dialog at the caret', keyCommentCaret && keyCommentDlg, `caret=${keyCommentCaret} dialog=${keyCommentDlg}`)
 await fillAndConfirmReviewDialog('keynote')
@@ -1251,20 +1259,24 @@ _ws(anchorlessPath, '# Anchorless\n\nalpha beta gamma\n')
 await loadReviewDoc(anchorlessPath)
 await page.locator('[data-testid="action-review.insert"]').click()
 await page.waitForTimeout(300)
-const noAnchorInsertStatus = await statusText()
+const noAnchorInsertArmed = await page.locator('[data-testid="action-review.insert"]').getAttribute('aria-pressed')
 check(
-  'Insert with no caret in the preview shows the click hint',
-  /click in the preview first/.test(noAnchorInsertStatus) && !(await reviewDialogVisible()),
-  `status=${JSON.stringify(noAnchorInsertStatus)}`,
+  'Insert with no caret in the preview arms insert mode',
+  noAnchorInsertArmed === 'true' && !(await reviewDialogVisible()),
+  `aria-pressed=${noAnchorInsertArmed}`,
 )
+await page.keyboard.press('Escape').catch(() => {})
+await page.waitForTimeout(100)
 await page.locator('[data-testid="action-review.comment"]').click()
 await page.waitForTimeout(300)
-const noAnchorCommentStatus = await statusText()
+const noAnchorCommentArmed = await page.locator('[data-testid="action-review.comment"]').getAttribute('aria-pressed')
 check(
-  'Comment with no caret in the preview shows the click hint',
-  /click in the preview first/.test(noAnchorCommentStatus) && !(await reviewDialogVisible()),
-  `status=${JSON.stringify(noAnchorCommentStatus)}`,
+  'Comment with no caret in the preview arms comment mode',
+  noAnchorCommentArmed === 'true' && !(await reviewDialogVisible()),
+  `aria-pressed=${noAnchorCommentArmed}`,
 )
+await page.keyboard.press('Escape').catch(() => {})
+await page.waitForTimeout(100)
 
 
 // Editing an existing comment uses the same dialog (one component, one
@@ -1808,6 +1820,8 @@ await page.waitForTimeout(200)
 const incSelB = await caretAfterTextInInclude('delta')
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
 await page.locator('[data-testid="action-review.comment"]').click()
+await page.waitForTimeout(200)
+await previewMouseUp()
 const incDlgB = await waitReviewDialog()
 await fillAndConfirmReviewDialog('included remark')
 await page.waitForTimeout(1500)
@@ -1830,6 +1844,8 @@ check(
 // (c) Accept sel inside the include removes only that block's mark.
 await page.locator('#rendered .include-root p').filter({ hasText: 'alpha' }).first().click()
 await page.waitForTimeout(200)
+await page.keyboard.press('Escape').catch(() => {})
+await page.waitForTimeout(150)
 await page.locator('[data-testid="menu-review"]').click()
 await page.waitForSelector('.menu-popover', { state: 'visible', timeout: 5000 })
 await page.locator('.menu-popover [data-testid="action-review.acceptSel"]').click()
@@ -1902,6 +1918,8 @@ await page.waitForTimeout(200)
 const incSelF = await caretAfterTextInInclude('gamma')
 await page.locator('.preview-scroll').dispatchEvent('mouseup', { bubbles: true })
 await page.locator('[data-testid="action-review.insert"]').click()
+await page.waitForTimeout(200)
+await previewMouseUp()
 const incDlgF = await waitReviewDialog()
 const incStrikeF = await incTextOf(incChild)
 check(
