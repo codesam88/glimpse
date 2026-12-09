@@ -626,10 +626,12 @@ await loadReviewDoc(page, navDocPath)
 await page.waitForFunction(() => (document.querySelector('.toolbar-mid .path')?.textContent || '').includes('inc-2.md'))
 const navDoc = await navState()
 await page.locator('[data-testid="action-nav.back"]').click({ }).catch(() => {})
-await page.waitForFunction((p) => (document.querySelector('.toolbar-mid .path')?.textContent || '').includes(p), 'fixture.md')
+// navIndex (which drives the button states) updates only after the async
+// openPath completes, later than the path text: wait for the conjunction.
+await page.waitForFunction(() => (document.querySelector('.toolbar-mid .path')?.textContent || '').includes('fixture.md') && document.querySelector('[data-testid="action-nav.forward"]')?.disabled === false)
 const navBack = await navState()
 await page.locator('[data-testid="action-nav.forward"]').click({ }).catch(() => {})
-await page.waitForFunction((p) => (document.querySelector('.toolbar-mid .path')?.textContent || '').includes(p), 'inc-2.md')
+await page.waitForFunction(() => (document.querySelector('.toolbar-mid .path')?.textContent || '').includes('inc-2.md') && document.querySelector('[data-testid="action-nav.back"]')?.disabled === false)
 const navForward = await navState()
 await test.step('nav history: reload resets to fixture, open appends, back/forward walk it', async () => { expect.soft(navFixture.path === 'fixture.md' && navFixture.h1 === 'Glimpse fixture' && navFixture.backDisabled === true &&
     navDoc.path === 'inc-2.md' && navDoc.h1 === 'Included 2' && navDoc.backDisabled === false &&
